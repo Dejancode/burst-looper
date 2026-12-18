@@ -31,6 +31,19 @@
   .fx { grid-template-columns:auto repeat(4,1fr); }
   .stack { display:flex; flex-direction:column; gap:6px; align-items:flex-start; }
   .hide { display:none !important; }
+  /* DRY switch: big two-position toggle in the header */
+  .drysw { display:flex; align-items:center; gap:12px; padding:8px 14px; border-radius:14px; cursor:pointer;
+           background:#111114; border:1px solid var(--line); box-shadow:inset 0 2px 6px #000c; user-select:none; }
+  .drysw .tag { font-size:11px; letter-spacing:.16em; color:var(--mute); }
+  .drysw .opt { font-size:13px; font-weight:700; letter-spacing:.12em; color:#55535a; transition:color .1s; }
+  .drysw .track { position:relative; width:74px; height:34px; border-radius:17px; background:#26262c;
+                  border:1px solid #44444c; box-shadow:inset 0 3px 6px #000d; }
+  .drysw .thumb { position:absolute; top:3px; left:3px; width:42px; height:26px; border-radius:13px;
+                  background:linear-gradient(#7fe6d8, var(--accent2)); box-shadow:0 3px 6px #000c, inset 0 1px 0 #fff6;
+                  transition:left .09s cubic-bezier(.5,1.8,.6,1), background .09s; }
+  .drysw:not(.loop) .opt.live, .drysw.loop .opt.loop { color:var(--ink); }
+  .drysw.loop .thumb { left:27px; background:linear-gradient(#ffad85, var(--accent)); }
+  .drysw:focus-visible { outline:2px solid var(--accent2); outline-offset:2px; }
   .col .mut { font-size:9px; color:var(--accent); min-height:1.2em; text-align:center; line-height:1.1; }
   canvas { width:100%; height:190px; display:block; background:#0f0f11; border-radius:10px;
            border:1px solid var(--line); margin-top:16px; }
@@ -77,6 +90,13 @@
 <div class="pedal">
   <header>
     <h1>Burst · micro-looper</h1>
+    <div class="drysw" id="drysw" role="switch" aria-checked="false" tabindex="0"
+         title="DRY channel after CAPTURE (L). LIVE IN: you hear fresh input and can OVERDUB. LOOP: the captured loop keeps repeating as the dry sound, new input is not heard.">
+      <span class="tag">DRY</span>
+      <span class="opt live">LIVE IN</span>
+      <span class="track"><span class="thumb"></span></span>
+      <span class="opt loop">LOOP</span>
+    </div>
     <span class="sub">slice sequencer emulation — always listening</span>
   </header>
 
@@ -190,7 +210,8 @@ class BurstProcessor extends AudioWorkletProcessor {
     // beats = beats per loop (delay sync); scale = 12 allowed semitone classes (PITCH snaps to them)
     // delay: ddiv (in beats), dfb; filter: ftype 0 off / 1 LP / 2 BP / 3 HP, fcut (Hz), fres (0..1)
     this.p = { clock: 2, half: false, passes: 2, modify: 0.5, mix: 0.6, swing: 0, beats: 4,
-               scale: Array(12).fill(true), ddiv: 0.75, dfb: 0.35, ftype: 0, fcut: 2000, fres: 0.3 };
+               scale: Array(12).fill(true), ddiv: 0.75, dfb: 0.35, ftype: 0, fcut: 2000, fres: 0.3,
+               dryLoop: false };                   // dry channel: false = live input, true = the captured loop
     this.stopped = false;                          // STOP: everything silent, loop and settings kept
     this.fb = 0.9;                                 // overdub feedback (sound-on-sound decay)
     this.starts = [0]; this.order = [0]; this.grid = false;
@@ -231,6 +252,7 @@ class BurstProcessor extends AudioWorkletProcessor {
       case 'param':
         this.p[m.key] = m.value; this.dirty = true;
         if (m.key === 'modify' && this.loopLen) { this.detect(); this.postWave(); }
+        if (m.key === 'dryLoop' && m.value) this.dubbing = false;   // LOOP mode ignores the input: no overdub
         break;
       case 'capture': this.capture(); break;
       case 'clear':
@@ -238,7 +260,7 @@ class BurstProcessor extends AudioWorkletProcessor {
         this.silence(); this.cancelGrab();
         this.port.postMessage({ type: 'wave', loopLen: 0 });
         break;
-      case 'dub': this.dubbing = !!m.on && this.playing; break;
+      case 'dub': this.dubbing = !!m.on && this.playing && !this.p.dryLoop; break;
       case 'slice': this.sp[m.index][m.key] = m.value; this.dirty = true; break;
       case 'grab':
         if (this.playing && !this.stopped && !this.grab) { this.grab = 1; this.recN = 0; }
@@ -247,7 +269,7 @@ class BurstProcessor extends AudioWorkletProcessor {
       case 'stop':                                 // STOP / PLAY: keeps the loop, PLAY restarts at step 1
         if (m.on) { this.stopped = true; this.silence(); this.dl.fill(0); this.dlp = 0; this.ic1 = this.ic2 = 0;
                     this.dubbing = false; this.cancelGrab(); }
-        else if (this.stopped) { this.stopped = false; if (this.playing) this.startCycle(); }
+        else if (this.stopped) { this.stopped = false; this.dubPos = 0; if (this.playing) this.startCycle(); }
         break;
       case 'sync':                                 // MIDI clock: a loop boundary of the master clock
         if (!this.playing || this.stopped) break;
@@ -573,7 +595,9 @@ class BurstProcessor extends AudioWorkletProcessor {
         this.ic1 = 2 * v1 - this.ic1; this.ic2 = 2 * v2 - this.ic2;
         wet = ft === 1 ? v2 : ft === 2 ? v1 : wet - fk * v1 - v2;
       }
+      let dry = x;
       if (this.playing) {
+        if (this.p.dryLoop) dry = this.loop[this.dubPos];  // DRY = LOOP: the captured loop, input not heard
         if (this.grab === 2) this.recSample(wet);
         if (++this.cyclePos >= this.cycleLen) {         // cycle boundary: exactly CLOCK long
           const passes = this.cycR;                     // (ringing notes carry over: seamless loop)
@@ -592,7 +616,7 @@ class BurstProcessor extends AudioWorkletProcessor {
         }
         if (++this.dubPos >= LL) this.dubPos = 0;
       }
-      let y = dryG * x + (this.playing ? wetG : 1) * wet;   // after CLEAR the delay tail still rings out
+      let y = dryG * dry + (this.playing ? wetG : 1) * wet;   // after CLEAR the delay tail still rings out
       y = y > 1 ? 1 : y < -1 ? -1 : y;
       L[i] = y; if (R) R[i] = y;
     }
@@ -625,7 +649,7 @@ let wave = null, tick = { playing: false, dubbing: false, order: [], step: 0 };
 window.__burst = { get wave() { return wave; }, get tick() { return tick; } };
 
 const params = { clock: 2, half: false, passes: 2, modify: 0.5, mix: 0.6, swing: 0, beats: 4,
-                 scale: Array(12).fill(true), ddiv: 0.75, dfb: 0.35, ftype: 0, fcut: 2000, fres: 0.3 };
+                 scale: Array(12).fill(true), ddiv: 0.75, dfb: 0.35, ftype: 0, fcut: 2000, fres: 0.3, dryLoop: false };
 function setParam(key, value) {
   params[key] = value;
   if (node) node.port.postMessage({ type: 'param', key, value });
@@ -987,6 +1011,7 @@ function setRunning(on) {
   $('start').textContent = on ? '⏻ Audio on' : '⏻ Start audio';
   $('start').classList.toggle('live', on);
   engineControls.forEach(id => $(id).disabled = !on);
+  if (on && params.dryLoop) $('dub').disabled = true;
 }
 
 // ---------- power off: silence everything, release the input, tear down the engine (erases the loop) ----------
@@ -1018,6 +1043,18 @@ function setStopped(on) {
 function showStopped() { $('stop').textContent = stopped ? 'PLAY' : 'STOP'; $('stop').classList.toggle('stopped', stopped); }
 $('stop').addEventListener('click', () => setStopped(!stopped));
 
+// ---------- DRY switch: live input (overdub possible) vs. the captured loop repeating ----------
+function setDryLoop(on) {
+  setParam('dryLoop', on);
+  $('drysw').classList.toggle('loop', on); $('drysw').setAttribute('aria-checked', on);
+  $('dub').disabled = !node || on;                 // LOOP mode ignores the input, so nothing to overdub
+  $('dub').title = on ? 'Switch DRY to LIVE IN to overdub' : '';
+  status(on ? 'DRY = LOOP: the captured loop repeats as the dry sound; new input is not heard (CAPTURE still grabs it).'
+            : 'DRY = LIVE IN: you hear the input; OVERDUB adds it to the loop.', 4000);
+}
+$('drysw').addEventListener('click', () => setDryLoop(!params.dryLoop));
+$('drysw').addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); setDryLoop(!params.dryLoop); } });
+
 // ---------- footswitches ----------
 const send = (m) => node && node.port.postMessage(m);
 const flash = (id) => { $(id).classList.add('flash'); setTimeout(() => $(id).classList.remove('flash'), 140); };
@@ -1037,6 +1074,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() === 't') { e.preventDefault(); tap(); return; }
   if (!node) return;
   if (e.key.toLowerCase() === 'k') { e.preventDefault(); setStopped(!stopped); return; }
+  if (e.key.toLowerCase() === 'l') { e.preventDefault(); setDryLoop(!params.dryLoop); return; }
   const a = keys[e.key.toLowerCase()]; if (!a) return;
   e.preventDefault(); actions[a]();
 });
