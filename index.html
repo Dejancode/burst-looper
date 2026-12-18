@@ -24,11 +24,17 @@
   button.on { background:var(--accent); color:#1a1208; border-color:var(--accent); }
   button.flash { background:var(--accent2); color:#06201c; border-color:var(--accent2); }
   #start { background:var(--accent); color:#1a1208; border-color:var(--accent); font-weight:600; }
+  #start.live { background:var(--accent2); color:#06201c; border-color:var(--accent2); }
   #rec.on { background:var(--accent2); color:#06201c; border-color:var(--accent2); }
-  #kill { background:#c8342c; color:#fff; border-color:#e0453c; font-weight:700; letter-spacing:.1em; }
+  #stop { background:#c8342c; color:#fff; border-color:#e0453c; font-weight:700; letter-spacing:.1em; min-width:78px; }
+  #stop.stopped { background:#2f9e5b; border-color:#3cbf70; }
+  .fx { grid-template-columns:auto repeat(4,1fr); }
+  .stack { display:flex; flex-direction:column; gap:6px; align-items:flex-start; }
+  .hide { display:none !important; }
+  .col .mut { font-size:9px; color:var(--accent); min-height:1.2em; text-align:center; line-height:1.1; }
   canvas { width:100%; height:190px; display:block; background:#0f0f11; border-radius:10px;
            border:1px solid var(--line); margin-top:16px; }
-  .knobs { display:grid; grid-template-columns:repeat(4,1fr) auto; gap:12px; margin-top:18px; align-items:center; }
+  .knobs { display:grid; grid-template-columns:repeat(5,1fr) auto; gap:12px; margin-top:18px; align-items:center; }
   .knob { display:flex; flex-direction:column; align-items:center; gap:2px; user-select:none; }
   .knob svg { width:78px; height:78px; cursor:ns-resize; touch-action:none; }
   .knob .name { font-size:12px; letter-spacing:.16em; }
@@ -58,9 +64,13 @@
   .col.cur { border-color:var(--accent2); }
   .col.cur h3 { color:var(--accent2); }
   .col.unused { opacity:.35; }
-  .knob.small svg { width:48px; height:48px; }
-  .knob.small .name { font-size:10px; letter-spacing:.12em; }
-  .knob.small .val { font-size:10px; white-space:nowrap; }
+  .col.muted .grid2 { opacity:.45; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:4px 0; width:100%; }
+  .knob.small svg { width:40px; height:40px; }
+  .knob.small .name { font-size:9px; letter-spacing:.08em; }
+  .knob.small .val { font-size:9px; white-space:nowrap; }
+  .tog { display:flex; gap:3px; flex-wrap:wrap; justify-content:center; }
+  .tog button { padding:2px 5px; font-size:9px; letter-spacing:.06em; border-radius:5px; }
 </style>
 </head>
 <body>
@@ -71,8 +81,8 @@
   </header>
 
   <div class="row">
-    <button id="start">Start audio</button>
-    <button id="kill" disabled title="Stop all audio immediately and release the input (K)">KILL</button>
+    <button id="start" title="Turn audio on / off (off closes the audio engine and erases the loop)">⏻ Start audio</button>
+    <button id="stop" disabled title="Stop the performance: silence everything but keep the loop and settings; press again to play (K)">STOP</button>
     <button id="rec" disabled title="Download one full pass of the pattern as a seamless 24-bit WAV loop (W)">DOWNLOAD</button>
     <span class="label">SOURCE</span>
     <select id="source" disabled>
@@ -95,15 +105,58 @@
 
   <div class="knobs">
     <div class="knob" id="k-clock"></div>
+    <div class="knob hide" id="k-bpm"></div>
     <div class="knob" id="k-length"></div>
     <div class="knob" id="k-modify"></div>
     <div class="knob" id="k-mix"></div>
+    <div class="knob" id="k-swing"></div>
     <button id="half" title="Halve the loop length (H)">HALF</button>
   </div>
 
   <div class="row">
+    <span class="label">TEMPO</span>
+    <select id="tmode" title="How the loop length is set">
+      <option value="sec">CLOCK in seconds</option>
+      <option value="bpm">BPM + beats</option>
+      <option value="midi">MIDI clock in</option>
+    </select>
+    <select id="beats" disabled title="Loop length in beats (BPM / MIDI modes)">
+      <option value="1">1 beat</option><option value="2">2 beats</option><option value="3">3 beats</option>
+      <option value="4" selected>1 bar (4 beats)</option><option value="6">6 beats</option>
+      <option value="8">2 bars</option><option value="12">3 bars</option><option value="16">4 bars</option>
+      <option value="32">8 bars</option>
+    </select>
+    <button id="tap" title="Tap the tempo (T): switches to BPM mode">TAP</button>
+    <select id="midiin" class="hide" title="MIDI input that sends clock"></select>
+    <span class="label" style="margin-left:auto">SCALE</span>
+    <select id="scale" title="Scale lock: PITCH (and mutated pitch) snaps to these intervals above each slice's own pitch">
+      <option value="chromatic">Off (chromatic)</option>
+      <option value="major">Major</option><option value="minor">Minor</option>
+      <option value="dorian">Dorian</option><option value="phrygian">Phrygian</option>
+      <option value="lydian">Lydian</option><option value="mixolydian">Mixolydian</option>
+      <option value="harmonic">Harmonic minor</option>
+      <option value="pentmaj">Major pentatonic</option><option value="pentmin">Minor pentatonic</option>
+      <option value="blues">Blues</option><option value="octaves">Octaves + fifths</option>
+    </select>
+  </div>
+
+  <div class="knobs fx">
+    <div class="stack">
+      <span class="label">FILTER</span>
+      <select id="ftype" title="Global filter on the looper output">
+        <option value="0">Off</option><option value="1">Low-pass</option>
+        <option value="2">Band-pass</option><option value="3">High-pass</option>
+      </select>
+    </div>
+    <div class="knob" id="k-fcut"></div>
+    <div class="knob" id="k-fres"></div>
+    <div class="knob" id="k-dtime"></div>
+    <div class="knob" id="k-dfb"></div>
+  </div>
+
+  <div class="row">
     <span class="label">PER SLICE</span>
-    <span class="sub">attack · share of the time · pitch · silent part of its time — the cycle stays CLOCK long; settings follow the slice when scrambled</span>
+    <span class="sub">the cycle always stays CLOCK long · settings follow the slice when scrambled · double-click a knob to reset it</span>
     <button id="slice-reset" style="margin-left:auto">Reset slices</button>
   </div>
   <div class="slices" id="slices"></div>
@@ -115,7 +168,7 @@
     <button id="reset" disabled>RESET ORDER<kbd>R</kbd></button>
     <button id="clear" disabled>CLEAR<kbd>X / Esc</kbd></button>
   </div>
-  <div class="status" id="status">Press “Start audio”. CLOCK (×½ with HALF) sets the loop length: the captured audio and the full pattern cycle.</div>
+  <div class="status" id="status">Press “Start audio”. CLOCK (or BPM + beats) sets the loop length (×½ with HALF): the captured audio and the full pattern cycle.</div>
 </div>
 
 <!-- ======================= AudioWorklet (DSP) ======================= -->
@@ -124,7 +177,7 @@ class BurstProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     const sr = sampleRate;
-    this.maxLen = Math.ceil(8.5 * sr);            // ring holds a bit more than max CLOCK (8 s)
+    this.maxLen = Math.ceil(16.5 * sr);           // ring holds a bit more than the longest loop (16 s in BPM mode)
     this.ring = new Float32Array(this.maxLen);     // always-listening input history
     this.ringPos = 0;
     this.loop = new Float32Array(this.maxLen);     // the micro-loop (receives overdubs)
@@ -133,21 +186,39 @@ class BurstProcessor extends AudioWorkletProcessor {
     this.playing = false;
     this.dubbing = false;
     // passes = how many times the pattern plays per CLOCK cycle (LENGTH knob)
-    this.p = { clock: 2, half: false, passes: 2, modify: 0.5, mix: 0.6 };
+    // SWING delays every 2nd step by up to half its slot
+    // beats = beats per loop (delay sync); scale = 12 allowed semitone classes (PITCH snaps to them)
+    // delay: ddiv (in beats), dfb; filter: ftype 0 off / 1 LP / 2 BP / 3 HP, fcut (Hz), fres (0..1)
+    this.p = { clock: 2, half: false, passes: 2, modify: 0.5, mix: 0.6, swing: 0, beats: 4,
+               scale: Array(12).fill(true), ddiv: 0.75, dfb: 0.35, ftype: 0, fcut: 2000, fres: 0.3 };
+    this.stopped = false;                          // STOP: everything silent, loop and settings kept
     this.fb = 0.9;                                 // overdub feedback (sound-on-sound decay)
     this.starts = [0]; this.order = [0]; this.grid = false;
-    this.step = 0; this.stepPos = 0;
-    this.head = 0; this.oldHead = 0; this.xf = 0;
-    this.xfLen = Math.max(16, Math.round(0.005 * sr)); // 5 ms Hann crossfade between slices
+    this.xfLen = Math.max(16, Math.round(0.005 * sr)); // 5 ms Hann fade-out at the end of every note
     this.dubPos = 0;
     // per-slice settings (indexed by slice, so they travel with the slice when scrambled)
-    this.sp = Array.from({ length: 8 }, () => ({ atk: 0.005, len: 1, pitch: 0, gap: 0 }));
-    this.phase = 0; this.phasePos = 0;            // phase 0 = playing slice, 1 = silent gap
-    this.curLen = 1; this.curRate = 1; this.curAtk = 1; this.atkG = 1;
-    // master cycle: always exactly CLOCK (x0.5 with HALF) long; steps are fitted inside it
-    this.cycleLen = 1; this.cyclePos = 0; this.cycR = 1; this.pass = 0;
-    this.slotEnd = 1; this.soundEnd = 1;
-    this.oldRate = 1; this.oldG = 1;
+    const DEF = { atk: 0.005, len: 1, pitch: 0, gate: 1, vel: 1, nudge: 0, ratchet: 1, chance: 1, start: 0,
+                  tone: 0, send: 0, mutate: 0, mute: false, skip: false, rev: false, grain: false };
+    this.sp = Array.from({ length: 8 }, () => ({ ...DEF }));
+    this.ep = Array.from({ length: 8 }, () => ({ ...DEF }));   // effective = knobs + this loop's MUTATE + scale
+    this.mv = Array.from({ length: 8 }, () => ({ pitch: 0, vel: 1, nudge: 0, gate: 1, start: 0, tone: 0, ratchet: 0, names: '' }));
+    this.grainLen = Math.round(0.05 * sr);         // GRAIN: 50 ms grains, 2 overlapping
+    // delay line (synced to the loop's beat) + global state-variable filter
+    this.dl = new Float32Array(Math.ceil(4.1 * sr)); this.dw = 0; this.dts = 0; this.dlp = 0;
+    this.dDamp = 1 - Math.exp(-2 * Math.PI * 5000 / sr);
+    this.ic1 = 0; this.ic2 = 0; this.fcutS = 2000;
+    // master cycle: always exactly CLOCK (x0.5 with HALF) long. Its schedule = time slots (one per step
+    // per pass) + note triggers; rebuilt whenever a setting changes. Notes play on overlapping voices.
+    this.cycleLen = 1; this.cyclePos = 0; this.cycR = 1; this.dirty = false;
+    const MS = 16 * 8, ME = MS * 8;                // max slots (16 passes x 8 steps), max triggers (x8 ratchet)
+    this.slS = new Int32Array(MS); this.slK = new Int32Array(MS); this.nSl = 0;
+    this.evT = new Int32Array(ME); this.evS = new Int32Array(ME); this.evD = new Int32Array(ME);
+    this.evR = new Int32Array(ME); this.nEv = 0; this.evI = 0;
+    this.rolls = new Float32Array(MS);             // CHANCE dice: rolled once per cycle for every slot
+    this.voices = Array.from({ length: 24 }, () => ({ on: false, head: 0, rate: 1, pos: 0, dur: 1, atk: 1,
+      gain: 1, mode: 0, a: 1, z: 0, slice: 0, lo: 0, span: 0, send: 0,
+      gran: false, dir: 1, r: 1, ph0: 0, ph1: 0.5, an0: 0, an1: 0 }));
+    this.lastV = null;
     // loop grabber: 0 idle, 1 waiting for step 1, 2 recording one full pattern pass (wet only)
     this.grab = 0; this.recBuf = new Float32Array(8192); this.recN = 0;
     this.inEnv = 0; this.inDecay = Math.exp(-1 / (0.15 * sr));
@@ -158,23 +229,33 @@ class BurstProcessor extends AudioWorkletProcessor {
   onMsg(m) {
     switch (m.type) {
       case 'param':
-        this.p[m.key] = m.value;
+        this.p[m.key] = m.value; this.dirty = true;
         if (m.key === 'modify' && this.loopLen) { this.detect(); this.postWave(); }
         break;
       case 'capture': this.capture(); break;
       case 'clear':
         this.playing = false; this.dubbing = false; this.loopLen = 0;
-        this.cancelGrab();
+        this.silence(); this.cancelGrab();
         this.port.postMessage({ type: 'wave', loopLen: 0 });
         break;
       case 'dub': this.dubbing = !!m.on && this.playing; break;
-      case 'slice': this.sp[m.index][m.key] = m.value; break;
+      case 'slice': this.sp[m.index][m.key] = m.value; this.dirty = true; break;
       case 'grab':
-        if (this.playing && !this.grab) { this.grab = 1; this.recN = 0; }
-        else if (!this.playing) this.port.postMessage({ type: 'rec', cancel: true });
+        if (this.playing && !this.stopped && !this.grab) { this.grab = 1; this.recN = 0; }
+        else if (!this.playing || this.stopped) this.port.postMessage({ type: 'rec', cancel: true });
         break;
-      case 'scramble': this.scramble(); break;
-      case 'reset': this.order = this.starts.map((_, i) => i); break;
+      case 'stop':                                 // STOP / PLAY: keeps the loop, PLAY restarts at step 1
+        if (m.on) { this.stopped = true; this.silence(); this.dl.fill(0); this.dlp = 0; this.ic1 = this.ic2 = 0;
+                    this.dubbing = false; this.cancelGrab(); }
+        else if (this.stopped) { this.stopped = false; if (this.playing) this.startCycle(); }
+        break;
+      case 'sync':                                 // MIDI clock: a loop boundary of the master clock
+        if (!this.playing || this.stopped) break;
+        if (m.hard || this.cyclePos > 0.5 * this.cycleLen) this.startCycle();   // we are late: start now
+        else { this.cycleLen += this.cyclePos; this.dirty = true; }            // early: stretch this loop
+        break;
+      case 'scramble': this.scramble(); this.dirty = true; break;
+      case 'reset': this.order = this.starts.map((_, i) => i); this.dirty = true; break;
     }
   }
 
@@ -189,55 +270,148 @@ class BurstProcessor extends AudioWorkletProcessor {
       if (++r >= this.maxLen) r = 0;
     }
     this.cancelGrab();
+    this.silence();
+    this.stopped = false;                          // CAPTURE also resumes a stopped performance
     this.loopLen = len;
-    this.step = 0;
     this.detect();
-    this.xf = 0; this.dubPos = 0;
-    this.startCycle(false);
+    this.dubPos = 0;
+    this.startCycle();
     this.playing = true;
     this.postWave();
   }
+
+  silence() { for (const v of this.voices) v.on = false; this.lastV = null; }
 
   cycleTarget() {
     return Math.max(this.xfLen * 8, Math.round(this.p.clock * (this.p.half ? 0.5 : 1) * sampleRate));
   }
 
-  // New cycle: freeze its length (CLOCK) and pass count (LENGTH), start at step 1.
-  startCycle(xfade) {
+  // New cycle: freeze its length (CLOCK) and pass count (LENGTH), roll the CHANCE dice, build the schedule.
+  startCycle() {
     this.cycleLen = this.cycleTarget();
     this.cycR = Math.max(1, Math.round(this.p.passes));
-    this.cyclePos = 0; this.pass = 0; this.step = 0;
-    this.startStep(xfade);
+    this.cyclePos = 0;
+    for (let i = 0; i < this.rolls.length; i++) this.rolls[i] = Math.random();
+    this.mutate();
+    this.build();
   }
 
-  // Begin the current step. Its time slot is its share of the cycle:
-  //   slot = cycle * LEN_i / (passes * sum of LEN over the pattern)
-  // GAP_i is the silent fraction at the end of the slot; the last slot always ends exactly on the cycle.
-  startStep(xfade) {
-    const n = this.order.length, s = this.order[this.step], p = this.sp[s] || this.sp[0];
-    if (xfade) { this.oldHead = this.head; this.oldRate = this.curRate; this.oldG = this.atkG; this.xf = this.xfLen; }
-    this.head = this.starts[s];
-    this.curRate = Math.pow(2, p.pitch / 12);
-    this.curAtk = Math.max(this.xfLen, Math.round(p.atk * sampleRate));
-    let W = 0, before = 0;
-    for (let k = 0; k < n; k++) {
-      const w = (this.sp[this.order[k]] || this.sp[0]).len;
-      W += w; if (k < this.step) before += w;
+  // MUTATE: once per loop, every slice with MUTATE > 0 gets small random changes to 1..3 of its settings,
+  // around its knob values (the knobs never move, so turning MUTATE down brings the slice home).
+  mutate() {
+    const KEYS = ['pitch', 'vel', 'nudge', 'gate', 'start', 'tone', 'ratchet'], R = Math.random, bi = () => R() * 2 - 1;
+    for (let s = 0; s < 8; s++) {
+      const m = this.mv[s], amt = this.sp[s].mutate;
+      m.pitch = 0; m.vel = 1; m.nudge = 0; m.gate = 1; m.start = 0; m.tone = 0; m.ratchet = 0; m.names = '';
+      if (!(amt > 0)) continue;
+      const count = 1 + (R() < amt ? 1 : 0) + (R() < amt * 0.5 ? 1 : 0), keys = KEYS.slice(), picked = [];
+      for (let c = 0; c < count; c++) picked.push(keys.splice(Math.floor(R() * keys.length), 1)[0]);
+      for (const k of picked) {
+        if (k === 'pitch') m.pitch = (R() < 0.5 ? -1 : 1) * (1 + Math.floor(R() * Math.ceil(amt * 5)));
+        else if (k === 'vel') m.vel = 1 + bi() * 0.6 * amt;
+        else if (k === 'nudge') m.nudge = bi() * 0.2 * amt;
+        else if (k === 'gate') m.gate = Math.pow(2, bi() * amt);
+        else if (k === 'start') m.start = R() * 0.4 * amt;
+        else if (k === 'tone') m.tone = bi() * 0.6 * amt;
+        else m.ratchet = R() < 0.5 ? -1 : 1;
+      }
+      m.names = picked.join(' ');
     }
-    const last = this.pass === this.cycR - 1 && this.step === n - 1;
-    const end = last ? this.cycleLen
-                     : Math.round(this.cycleLen * (this.pass * W + before + p.len) / (this.cycR * W));
-    this.slotEnd = Math.min(this.cycleLen, Math.max(this.cyclePos + 2 * this.xfLen, end));
-    const slot = this.slotEnd - this.cyclePos;
-    this.soundEnd = Math.min(this.slotEnd, this.cyclePos + Math.max(2 * this.xfLen, Math.round(slot * (1 - p.gap))));
-    this.curLen = this.soundEnd - this.cyclePos;
-    this.phase = 0; this.phasePos = 0; this.atkG = 0;
   }
 
-  enterGap() {                                     // fade the slice out, stay silent until the slot ends
-    if (this.phase !== 0) return;
-    this.oldHead = this.head; this.oldRate = this.curRate; this.oldG = this.atkG; this.xf = this.xfLen;
-    this.phase = 1;
+  quant(st) {                                      // scale lock: nearest allowed semitone (ties go down)
+    const sc = this.p.scale, md = (x) => ((x % 12) + 12) % 12;
+    for (let d = 0; d <= 6; d++) { if (sc[md(st - d)]) return st - d; if (sc[md(st + d)]) return st + d; }
+    return st;
+  }
+
+  effective() {                                    // knob values + this loop's mutation + scale lock
+    const RAT = [1, 2, 3, 4, 6, 8], cl = (x, a, b) => x < a ? a : x > b ? b : x;
+    for (let s = 0; s < 8; s++) {
+      const b = this.sp[s], e = this.ep[s], m = this.mv[s];
+      Object.assign(e, b);
+      e.pitch = cl(this.quant(Math.round(b.pitch + m.pitch)), -24, 24);
+      e.vel = b.vel * m.vel; e.nudge = cl(b.nudge + m.nudge, -0.5, 0.5);
+      e.gate = cl(b.gate * m.gate, 0.05, 2.5); e.start = Math.min(0.95, b.start + m.start);
+      e.tone = cl(b.tone + m.tone, -1, 1);
+      e.ratchet = RAT[cl(RAT.indexOf(b.ratchet) + m.ratchet, 0, RAT.length - 1)];
+    }
+  }
+
+  // Schedule for the current cycle. Each step's slot is its share of the cycle:
+  //   slot = cycle * LEN_i / (passes * sum of LEN over the non-skipped steps)
+  // so the last slot always ends exactly on the cycle. In each slot a non-muted step fires RATCHET notes,
+  // shifted by NUDGE (+ SWING on every 2nd step), each lasting GATE x its share of the slot.
+  build() {
+    this.dirty = false;
+    this.effective();
+    const n = this.order.length, R = this.cycR, C = this.cycleLen, xf = this.xfLen;
+    const allSkip = this.order.every(s => this.sp[s].skip);       // skipping everything = skipping nothing
+    let W = 0;
+    for (let k = 0; k < n; k++) { const p = this.ep[this.order[k]]; if (allSkip || !p.skip) W += p.len; }
+    const tot = R * W, swing = 0.5 * this.p.swing;
+    let acc = 0, ns = 0, ne = 0;
+    for (let pass = 0; pass < R; pass++) for (let k = 0; k < n; k++) {
+      const s = this.order[k], p = this.ep[s];
+      if (p.skip && !allSkip) continue;
+      const a = Math.round(C * acc / tot); acc += p.len;
+      const b = Math.round(C * acc / tot);
+      this.slS[ns] = a; this.slK[ns] = k;
+      if (!p.mute) {
+        const r = p.ratchet, sub = (b - a) / r;
+        const off = (p.nudge + (k & 1 ? swing : 0)) * (b - a);
+        const dur = Math.max(2 * xf, Math.round(p.gate * sub));
+        for (let j = 0; j < r; j++) {
+          let t = Math.round(a + off + j * sub); t = t < 0 ? 0 : t >= C ? C - 1 : t;
+          // GATE <= 100 %: a late (nudged/swung) note still stops at its slot end; above 100 % = legato
+          const d = p.gate <= 1 ? Math.max(2 * xf, Math.min(dur, b - t)) : dur;
+          let q = ne++;                            // insertion sort keeps triggers in time order
+          while (q > 0 && this.evT[q - 1] > t) {
+            this.evT[q] = this.evT[q - 1]; this.evS[q] = this.evS[q - 1];
+            this.evD[q] = this.evD[q - 1]; this.evR[q] = this.evR[q - 1]; q--;
+          }
+          this.evT[q] = t; this.evS[q] = s; this.evD[q] = d; this.evR[q] = ns;
+        }
+      }
+      ns++;
+    }
+    this.nSl = ns; this.nEv = ne;
+    let i = 0; while (i < ne && this.evT[i] < this.cyclePos) i++;  // mid-cycle rebuild: only future notes
+    this.evI = i;
+  }
+
+  // Start a note of slice s on a free voice (or steal the oldest).
+  fire(j) {
+    const s = this.evS[j], p = this.ep[s], LL = this.loopLen, n = this.starts.length;
+    if (s >= n || this.rolls[this.evR[j]] >= p.chance) return;
+    let vo = null, old = null;
+    for (const v of this.voices) { if (!v.on) { vo = v; break; } if (!old || v.pos > old.pos) old = v; }
+    if (!vo) vo = old;
+    const st = this.starts[s], sliceLen = (s + 1 < n ? this.starts[s + 1] : LL) - st;
+    const rate = Math.pow(2, p.pitch / 12), dur = this.evD[j];
+    vo.gran = p.grain && p.pitch !== 0;            // GRAIN: pitch changes, speed stays 1
+    const speed = vo.gran ? 1 : rate;
+    vo.lo = st + Math.round(p.start * sliceLen);   // START: offset into the slice
+    vo.span = (dur + this.xfLen) * speed;          // audio this note moves through
+    let h = vo.lo;
+    vo.dir = p.rev ? -1 : 1;                       // REV: same chunk, backwards
+    if (p.rev) h += vo.span;
+    vo.rate = vo.dir * speed; vo.r = rate;
+    vo.head = h % LL; vo.pos = 0; vo.dur = dur;
+    if (vo.gran) {                                 // grain B starts half a grain in, reading the note start
+      vo.ph0 = 0; vo.an0 = vo.head; vo.ph1 = 0.5;
+      vo.an1 = ((vo.head - vo.dir * 0.5 * this.grainLen * rate) % LL + LL) % LL;
+    }
+    vo.atk = Math.min(dur, Math.max(this.xfLen, Math.round(p.atk * sampleRate)));
+    vo.gain = p.vel; vo.send = p.send; vo.z = 0; vo.slice = s; vo.on = true;
+    const t = p.tone;                              // TONE: -1 low-pass .. 0 flat .. +1 high-pass
+    if (Math.abs(t) < 0.02) vo.mode = 0;
+    else {
+      vo.mode = t < 0 ? -1 : 1;
+      const fc = t < 0 ? 20000 * Math.pow(300 / 20000, -t) : 20 * Math.pow(150, t);
+      vo.a = 1 - Math.exp(-2 * Math.PI * fc / sampleRate);
+    }
+    this.lastV = vo;
   }
 
   cancelGrab() {
@@ -302,7 +476,7 @@ class BurstProcessor extends AudioWorkletProcessor {
     }
     this.starts = starts;
     this.order = starts.map((_, i) => i);
-    this.step = this.step % starts.length;
+    this.dirty = true;
   }
 
   scramble() {
@@ -338,33 +512,72 @@ class BurstProcessor extends AudioWorkletProcessor {
     const mix = this.p.mix;
     const wetG = this.playing ? Math.min(1, 2 * mix) : 0;
     const dryG = this.playing ? Math.min(1, 2 * (1 - mix)) : 1;
-    const LL = this.loopLen, xfLen = this.xfLen;
+    const LL = this.loopLen, xfLen = this.xfLen, V = this.voices, nv = V.length;
+    if (this.playing && this.dirty) this.build();
+    const sr = sampleRate, G = this.grainLen, gInc = 1 / G, TWO_PI = 2 * Math.PI;
+    // delay time: a beat division of the loop (beat = CLOCK / beats per loop), glides when changed
+    const dTarget = Math.min(this.dl.length - 2, Math.max(1, this.p.ddiv * this.p.clock * sr / this.p.beats));
+    if (this.dts === 0) this.dts = dTarget;
+    const dfb = this.p.dfb, dLen = this.dl.length, dl = this.dl;
+    // global filter (TPT state-variable), cutoff smoothed per block
+    const ft = this.p.ftype;
+    this.fcutS += (this.p.fcut - this.fcutS) * 0.25;
+    const fg = Math.tan(Math.PI * Math.min(this.fcutS, 0.45 * sr) / sr), fk = 2 - 1.96 * this.p.fres;
+    const fa1 = 1 / (1 + fg * (fg + fk)), fa2 = fg * fa1, fa3 = fg * fa2;
 
     for (let i = 0; i < n; i++) {
       const x = a ? (b ? 0.5 * (a[i] + b[i]) : a[i]) : 0;
       this.ring[this.ringPos] = x; if (++this.ringPos >= this.maxLen) this.ringPos = 0;
       const ax = Math.abs(x); this.inEnv = ax > this.inEnv ? ax : this.inEnv * this.inDecay;
+      if (this.stopped) { L[i] = 0; if (R) R[i] = 0; continue; }   // STOP: silent, still listening
 
-      let wet = 0;
+      let wet = 0, v = 0, send = 0;
       if (this.playing) {
-        let v = 0;
-        if (this.phase === 0) {                         // slice audio with its attack ramp
-          const pp = this.phasePos;
-          this.atkG = pp < this.curAtk ? 0.5 - 0.5 * Math.cos(Math.PI * pp / this.curAtk) : 1;
-          v = this.read(this.head) * this.atkG;
-          this.head += this.curRate; if (this.head >= LL) this.head -= LL;
+        while (this.evI < this.nEv && this.evT[this.evI] <= this.cyclePos) this.fire(this.evI++);
+        for (let q = 0; q < nv; q++) {                  // voices: attack ramp, GATE length, 5 ms release
+          const o = V[q]; if (!o.on) continue;
+          const pp = o.pos;
+          let g = pp < o.atk ? 0.5 - 0.5 * Math.cos(Math.PI * pp / o.atk) : 1;
+          if (pp >= o.dur) {
+            const r = (pp - o.dur) / xfLen;
+            if (r >= 1) { o.on = false; continue; }
+            g *= 0.5 + 0.5 * Math.cos(Math.PI * r);
+          }
+          let s;
+          if (o.gran) {                                 // GRAIN: two Hann grains read at the pitch ratio
+            const step = o.dir * G * o.r;
+            let p0 = o.an0 + o.ph0 * step, p1 = o.an1 + o.ph1 * step;
+            p0 %= LL; if (p0 < 0) p0 += LL; p1 %= LL; if (p1 < 0) p1 += LL;
+            s = this.read(p0) * (0.5 - 0.5 * Math.cos(TWO_PI * o.ph0))
+              + this.read(p1) * (0.5 - 0.5 * Math.cos(TWO_PI * o.ph1));
+            if ((o.ph0 += gInc) >= 1) { o.ph0 -= 1; o.an0 = o.head; }
+            if ((o.ph1 += gInc) >= 1) { o.ph1 -= 1; o.an1 = o.head; }
+          } else s = this.read(o.head);
+          if (o.mode) { o.z += o.a * (s - o.z); s = o.mode < 0 ? o.z : s - o.z; }
+          s *= g * o.gain;
+          v += s; send += s * o.send;
+          o.head += o.rate; if (o.head >= LL) o.head -= LL; else if (o.head < 0) o.head += LL;
+          o.pos++;
         }
-        if (this.xf > 0) {                              // 5 ms Hann fade-out of the previous read
-          const gOut = 0.5 - 0.5 * Math.cos(Math.PI * this.xf / xfLen);
-          v += this.read(this.oldHead) * this.oldG * gOut;
-          this.oldHead += this.oldRate; if (this.oldHead >= LL) this.oldHead -= LL;
-          this.xf--;
-        }
-        if (this.grab === 2) this.recSample(v);
-        this.phasePos++;
+      }
+      // synced delay: per-slice SENDs in, damped feedback, returned into the looper output
+      this.dts += (dTarget - this.dts) * 0.0003;
+      let rp = this.dw - this.dts; if (rp < 0) rp += dLen;
+      const ri = rp | 0, rf = rp - ri, d0 = dl[ri], d = d0 + (dl[ri + 1 >= dLen ? 0 : ri + 1] - d0) * rf;
+      this.dlp += this.dDamp * (d - this.dlp);
+      let din = send + this.dlp * dfb; din = din > 2 ? 2 : din < -2 ? -2 : din;
+      dl[this.dw] = din; if (++this.dw >= dLen) this.dw = 0;
+      wet = v + d;
+      if (ft) {                                         // global filter on the looper output
+        const v3 = wet - this.ic2, v1 = fa1 * this.ic1 + fa2 * v3, v2 = this.ic2 + fa2 * this.ic1 + fa3 * v3;
+        this.ic1 = 2 * v1 - this.ic1; this.ic2 = 2 * v2 - this.ic2;
+        wet = ft === 1 ? v2 : ft === 2 ? v1 : wet - fk * v1 - v2;
+      }
+      if (this.playing) {
+        if (this.grab === 2) this.recSample(wet);
         if (++this.cyclePos >= this.cycleLen) {         // cycle boundary: exactly CLOCK long
-          const passes = this.cycR;
-          this.startCycle(this.phase === 0);
+          const passes = this.cycR;                     // (ringing notes carry over: seamless loop)
+          this.startCycle();
           if (this.grab === 1) this.grab = 2;            // DOWNLOAD records exactly one cycle
           else if (this.grab === 2) {
             this.grab = 0;
@@ -372,34 +585,30 @@ class BurstProcessor extends AudioWorkletProcessor {
                                     steps: this.order.length, passes });
             this.recN = 0;
           }
-        } else if (this.cyclePos >= this.slotEnd) {     // next step
-          if (++this.step >= this.order.length) { this.step = 0; this.pass++; }
-          if (this.pass >= this.cycR) {                 // slots used up early (knobs moved): rest to cycle end
-            this.enterGap(); this.slotEnd = this.cycleLen;
-            this.step = this.order.length - 1; this.pass = this.cycR - 1;
-          } else this.startStep(this.phase === 0);
-        } else if (this.phase === 0 && this.cyclePos >= this.soundEnd) {
-          this.enterGap();                              // GAP: silent rest of the slot
         }
         if (this.dubbing) {                             // overdub: loop only, never the step list
           const d = this.loop[this.dubPos] * this.fb + x;
           this.loop[this.dubPos] = d > 1 ? 1 : d < -1 ? -1 : d;
         }
         if (++this.dubPos >= LL) this.dubPos = 0;
-        wet = v;
       }
-      let y = dryG * x + wetG * wet;
+      let y = dryG * x + (this.playing ? wetG : 1) * wet;   // after CLEAR the delay tail still rings out
       y = y > 1 ? 1 : y < -1 ? -1 : y;
       L[i] = y; if (R) R[i] = y;
     }
 
     if (++this.blocks >= 8) {
       this.blocks = 0;
+      let k = 0;                                        // step whose slot we are in
+      for (let q = 0; q < this.nSl && this.slS[q] <= this.cyclePos; q++) k = this.slK[q];
+      const active = [];                                // slices sounding right now
+      for (const o of this.voices) if (o.on && o.pos < o.dur && active.indexOf(o.slice) < 0) active.push(o.slice);
+      const lv = this.lastV && this.lastV.on ? this.lastV : null;
       this.port.postMessage({ type: 'tick', playing: this.playing, dubbing: this.dubbing,
-        step: this.step, slice: this.order[this.step], order: this.order.slice(),
-        head: this.head, stepLen: this.curLen, rate: this.curRate, gap: this.phase === 1,
-        cycleLen: this.cycleLen, passes: this.cycR,
-        inLevel: this.inEnv });
+        step: k, slice: this.order[k], order: this.order.slice(), active,
+        head: lv ? lv.head : -1, rLo: lv ? lv.lo : 0, rLen: lv ? lv.span : 0,
+        cycleLen: this.cycleLen, passes: this.cycR, stopped: this.stopped,
+        mut: this.mv.map(m => m.names), inLevel: this.inEnv });
     }
     if (this.dubbing && (this.waveTimer += n) > sampleRate * 0.4) { this.waveTimer = 0; this.postWave(); }
     return true;
@@ -415,7 +624,8 @@ let ac = null, node = null, srcNode = null, stream = null;
 let wave = null, tick = { playing: false, dubbing: false, order: [], step: 0 };
 window.__burst = { get wave() { return wave; }, get tick() { return tick; } };
 
-const params = { clock: 2, half: false, passes: 2, modify: 0.5, mix: 0.6 };
+const params = { clock: 2, half: false, passes: 2, modify: 0.5, mix: 0.6, swing: 0, beats: 4,
+                 scale: Array(12).fill(true), ddiv: 0.75, dfb: 0.35, ftype: 0, fcut: 2000, fres: 0.3 };
 function setParam(key, value) {
   params[key] = value;
   if (node) node.port.postMessage({ type: 'param', key, value });
@@ -462,7 +672,8 @@ function makeKnob(el, { name, def, fmt, onChange, steps = 0 }) {
   svg.addEventListener('wheel', (e) => { e.preventDefault(); set(v - Math.sign(e.deltaY) * (steps ? 1 / steps : 0.02)); }, { passive: false });
   svg.addEventListener('dblclick', () => set(def));
   render();
-  return { set, reset: () => set(def) };
+  // show(): move the knob without sending (e.g. BPM from MIDI clock); render(): redraw the value text
+  return { set, reset: () => set(def), render, show: (nv) => { v = Math.min(1, Math.max(0, nv)); render(); } };
 }
 const expMap = (lo, hi) => (v) => lo * Math.pow(hi / lo, v);
 const CLOCK_MIN = 0.2, CLOCK_MAX = 8, CLOCK_STEPS = Math.round((CLOCK_MAX - CLOCK_MIN) / 0.1); // 0.1 s detents
@@ -472,38 +683,181 @@ const PASSES = [16, 12, 8, 6, 4, 3, 2, 1];
 const passesMap = (v) => PASSES[Math.round(v * (PASSES.length - 1))];
 const inv = (lo, hi, x) => Math.log(x / lo) / Math.log(hi / lo);
 const fmtS = (s) => s < 1 ? `${Math.round(s * 1000)} ms` : `${s.toFixed(2)} s`;
+const pct = (x) => `${Math.round(x * 100)}%`;
+const fmtHz = (f) => f >= 1000 ? `${(f / 1000).toFixed(1)}k` : `${Math.round(f)}`;
 
-makeKnob($('k-clock'),  { name: 'CLOCK',  def: (2 - CLOCK_MIN) / (CLOCK_MAX - CLOCK_MIN), steps: CLOCK_STEPS, fmt: v => `${clockMap(v).toFixed(1)} s`,  onChange: v => setParam('clock', clockMap(v)) });
+// ---------- tempo: CLOCK in seconds, or BPM + beats per loop, or MIDI clock in ----------
+const tempo = { mode: 'sec', sec: 2, bpm: 120, beats: 4 };
+const BPM_MIN = 40, BPM_MAX = 240, bpmMap = (v) => Math.round(BPM_MIN + v * (BPM_MAX - BPM_MIN));
+const bpmPos = (bpm) => (bpm - BPM_MIN) / (BPM_MAX - BPM_MIN);
+function applyClock() {                            // -> worklet: loop length (s) and beats per loop
+  let clock = tempo.sec, beats = 4;               // seconds mode: the loop counts as one 4-beat bar
+  if (tempo.mode !== 'sec') {
+    beats = tempo.beats; clock = beats * 60 / tempo.bpm;
+    if (clock > 16) { clock = 16; status('Loop capped at 16 s: use fewer beats or a faster tempo.', 4000); }
+  }
+  setParam('clock', clock); setParam('beats', beats);
+}
+makeKnob($('k-clock'),  { name: 'CLOCK',  def: (2 - CLOCK_MIN) / (CLOCK_MAX - CLOCK_MIN), steps: CLOCK_STEPS, fmt: v => `${clockMap(v).toFixed(1)} s`,
+  onChange: v => { tempo.sec = clockMap(v); applyClock(); } });
+const bpmKnob = makeKnob($('k-bpm'), { name: 'BPM', def: bpmPos(120), steps: BPM_MAX - BPM_MIN,
+  fmt: v => tempo.mode === 'midi' ? `${tempo.bpm.toFixed(1)} (MIDI)` : `${bpmMap(v)} BPM`,
+  onChange: v => { if (tempo.mode === 'midi') return; tempo.bpm = bpmMap(v); applyClock(); } });
+function setTempoMode(mode) {
+  tempo.mode = mode; $('tmode').value = mode;
+  $('k-clock').classList.toggle('hide', mode !== 'sec'); $('k-bpm').classList.toggle('hide', mode === 'sec');
+  $('beats').disabled = mode === 'sec'; $('midiin').classList.toggle('hide', mode !== 'midi');
+  if (mode === 'midi') initMidi();
+  bpmKnob.render(); applyClock();
+}
+$('tmode').addEventListener('change', (e) => setTempoMode(e.target.value));
+$('beats').addEventListener('change', (e) => { tempo.beats = +e.target.value; applyClock(); });
+let taps = [];
+function tap() {                                   // TAP: average of the last few taps
+  const t = performance.now();
+  if (taps.length && t - taps[taps.length - 1] > 2000) taps = [];
+  taps.push(t); if (taps.length > 5) taps.shift();
+  flash('tap');
+  if (taps.length < 2) return;
+  if (tempo.mode !== 'bpm') setTempoMode('bpm');
+  bpmKnob.set(bpmPos(60000 * (taps.length - 1) / (t - taps[0])));
+}
+$('tap').addEventListener('click', tap);
+// MIDI clock (Web MIDI, built into Chrome/Edge): 24 ticks per beat -> BPM; Start restarts the loop,
+// Stop / Continue = STOP / PLAY; every loop's worth of ticks re-aligns the loop to the master clock.
+let midi = null, midiIn = null, mclk = { last: 0, ints: [], ticks: 0 };
+async function initMidi() {
+  if (!navigator.requestMIDIAccess) { status('This browser has no Web MIDI. Use Chrome or Edge.', 5000); return; }
+  try { midi = midi || await navigator.requestMIDIAccess(); }
+  catch (err) { status('MIDI access refused: ' + err.message, 5000); return; }
+  midi.onstatechange = fillMidi; fillMidi();
+}
+function fillMidi() {
+  const sel = $('midiin'), keep = sel.value;
+  sel.innerHTML = '';
+  for (const inp of midi.inputs.values()) sel.add(new Option('MIDI in: ' + (inp.name || 'device'), inp.id));
+  if (!sel.options.length) sel.add(new Option('No MIDI inputs found', ''));
+  if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
+  connectMidi(sel.value);
+}
+function connectMidi(id) {
+  if (midiIn) midiIn.onmidimessage = null;
+  midiIn = id && midi ? midi.inputs.get(id) : null;
+  if (midiIn) midiIn.onmidimessage = onMidi;
+  mclk = { last: 0, ints: [], ticks: 0 };
+}
+$('midiin').addEventListener('change', (e) => connectMidi(e.target.value));
+function onMidi(e) {
+  if (tempo.mode !== 'midi') return;
+  const s = e.data[0];
+  if (s === 0xF8) {                                // clock tick
+    const t = e.timeStamp;
+    if (mclk.last) {
+      const d = t - mclk.last;
+      if (d > 0 && d < 200) { mclk.ints.push(d); if (mclk.ints.length > 48) mclk.ints.shift(); } else mclk.ints = [];
+    }
+    mclk.last = t; mclk.ticks++;
+    if (mclk.ints.length >= 12 && mclk.ticks % 24 === 0) {
+      const bpm = 60000 / (24 * mclk.ints.reduce((a, b) => a + b, 0) / mclk.ints.length);
+      if (Math.abs(bpm - tempo.bpm) > 0.05) { tempo.bpm = bpm; bpmKnob.show(bpmPos(bpm)); applyClock(); }
+    }
+    const loopTicks = Math.max(1, Math.round(24 * tempo.beats * (params.half ? 0.5 : 1)));
+    if (mclk.ticks % loopTicks === 0) send({ type: 'sync' });
+  } else if (s === 0xFA) { mclk.ticks = 0; setStopped(false); send({ type: 'sync', hard: true }); }
+  else if (s === 0xFB) setStopped(false);
+  else if (s === 0xFC) setStopped(true);
+}
+
+// ---------- scale lock (intervals above each slice's own pitch) ----------
+const SCALES = { chromatic: [0,1,2,3,4,5,6,7,8,9,10,11], major: [0,2,4,5,7,9,11], minor: [0,2,3,5,7,8,10],
+  dorian: [0,2,3,5,7,9,10], phrygian: [0,1,3,5,7,8,10], lydian: [0,2,4,6,7,9,11], mixolydian: [0,2,4,5,7,9,10],
+  harmonic: [0,2,3,5,7,8,11], pentmaj: [0,2,4,7,9], pentmin: [0,3,5,7,10], blues: [0,3,5,6,7,10], octaves: [0,7] };
+const scaleMask = (name) => { const m = Array(12).fill(false); SCALES[name].forEach(i => m[i] = true); return m; };
+function quantMain(st) {                           // same rule as the worklet: nearest allowed, ties go down
+  const sc = params.scale, md = (x) => ((x % 12) + 12) % 12;
+  for (let d = 0; d <= 6; d++) { if (sc[md(st - d)]) return st - d; if (sc[md(st + d)]) return st + d; }
+  return st;
+}
+$('scale').addEventListener('change', (e) => {
+  setParam('scale', scaleMask(e.target.value));
+  sliceKnobs.forEach(k => k.render());             // PITCH readouts show the snapped value
+});
+
+// ---------- global FX: filter + delay synced to the loop's beat ----------
+const DIVS = [[0.125, '1/32'], [1 / 6, '1/16T'], [0.25, '1/16'], [1 / 3, '1/8T'], [0.5, '1/8'],
+              [0.75, '1/8 dot'], [1, '1/4'], [1.5, '1/4 dot'], [2, '1/2']];
+const divAt = (v) => DIVS[Math.round(v * (DIVS.length - 1))];
+const cutMap = expMap(40, 16000);
+makeKnob($('k-fcut'),  { name: 'CUTOFF', def: inv(40, 16000, 2000), fmt: v => `${fmtHz(cutMap(v))} Hz`, onChange: v => setParam('fcut', cutMap(v)) });
+makeKnob($('k-fres'),  { name: 'RESO',   def: 0.3, fmt: v => pct(v), onChange: v => setParam('fres', v) });
+makeKnob($('k-dtime'), { name: 'DELAY',  def: 5 / 8, steps: DIVS.length - 1, fmt: v => divAt(v)[1], onChange: v => setParam('ddiv', divAt(v)[0]) });
+makeKnob($('k-dfb'),   { name: 'FDBK',   def: 0.35 / 0.95, fmt: v => pct(0.95 * v), onChange: v => setParam('dfb', 0.95 * v) });
+$('ftype').addEventListener('change', (e) => setParam('ftype', +e.target.value));
+
 makeKnob($('k-length'), { name: 'LENGTH', def: PASSES.indexOf(2) / (PASSES.length - 1), steps: PASSES.length - 1,
   fmt: v => `1/${passesMap(v)} loop`.replace('1/1 loop', 'full loop'), onChange: v => setParam('passes', passesMap(v)) });
 makeKnob($('k-modify'), { name: 'CHOPPA', def: 0.5, fmt: v => `slices ${Math.round(v * 100)}%`, onChange: v => setParam('modify', v) });
 makeKnob($('k-mix'),    { name: 'MIX',    def: 0.6, fmt: v => `${Math.round(v * 100)}% wet`,   onChange: v => setParam('mix', v) });
+makeKnob($('k-swing'),  { name: 'SWING',  def: 0, steps: 20, fmt: v => v ? `${Math.round(v * 100)}%` : 'straight', onChange: v => setParam('swing', v) });
 
-// ---------- per-slice controls: 8 columns x (ATK, LEN, PITCH, GAP) ----------
-const sliceParams = Array.from({ length: 8 }, () => ({ atk: 0.005, len: 1, pitch: 0, gap: 0 }));
+// ---------- per-slice controls: 8 columns x 12 knobs + MUTE / SKIP / REV / GRAIN ----------
+const SLICE_DEF = { atk: 0.005, len: 1, pitch: 0, gate: 1, vel: 1, nudge: 0, ratchet: 1, chance: 1, start: 0,
+                    tone: 0, send: 0, mutate: 0, mute: false, skip: false, rev: false, grain: false };
+const sliceParams = Array.from({ length: 8 }, () => ({ ...SLICE_DEF }));
 const atkMap = expMap(0.005, 0.5), lenMult = expMap(0.25, 4);
-const pitchMap = (v) => Math.round(-12 + 24 * v), gapMap = (v) => v * 0.9;   // silent part of the slot: 0..90 %
+const pitchMap = (v) => Math.round(-12 + 24 * v);
+const gateMap = (v) => v < 0.5 ? 0.1 + 1.8 * v : 2 * v;          // 10 % .. 100 % (centre) .. 200 % legato
+const RATCHETS = [1, 2, 3, 4, 6, 8], ratchetMap = (v) => RATCHETS[Math.round(v * (RATCHETS.length - 1))];
+const fmtTone = (v) => { const t = 2 * v - 1; if (Math.abs(t) < 0.02) return 'flat';
+  return t < 0 ? `LP ${fmtHz(20000 * Math.pow(300 / 20000, -t))}` : `HP ${fmtHz(20 * Math.pow(150, t))}`; };
 function setSliceParam(i, key, value) {
   sliceParams[i][key] = value;
   if (node) node.port.postMessage({ type: 'slice', index: i, key, value });
 }
-const sliceKnobs = [], sliceCols = [];
+// [label, key, default knob position, detents, display, knob -> value]
+const SLICE_KNOBS = [
+  ['ATK',    'atk',     0,   0,  v => fmtS(atkMap(v)),            atkMap],
+  ['LEN',    'len',     0.5, 0,  v => `×${lenMult(v).toFixed(2)}`, lenMult],
+  ['PITCH',  'pitch',   0.5, 24, v => { const st = quantMain(pitchMap(v)); return `${st > 0 ? '+' : ''}${st} st`; }, pitchMap],
+  ['GATE',   'gate',    0.5, 0,  v => pct(gateMap(v)),            gateMap],
+  ['VEL',    'vel',     2/3, 0,  v => pct(1.5 * v),               v => 1.5 * v],
+  ['NUDGE',  'nudge',   0.5, 20, v => { const x = v - 0.5; return x ? `${x > 0 ? '+' : ''}${Math.round(x * 100)}%` : '0'; }, v => v - 0.5],
+  ['RATCH',  'ratchet', 0,   RATCHETS.length - 1, v => `×${ratchetMap(v)}`, ratchetMap],
+  ['CHANCE', 'chance',  1,   20, v => pct(v),                     v => v],
+  ['START',  'start',   0,   0,  v => pct(0.9 * v),               v => 0.9 * v],
+  ['TONE',   'tone',    0.5, 0,  fmtTone,                         v => 2 * v - 1],
+  ['SEND',   'send',    0,   0,  v => v ? pct(v) : 'dry',         v => v],
+  ['MUTATE', 'mutate',  0,   20, v => v ? pct(v) : 'off',         v => v],
+];
+const TOGGLES = [['MUTE', 'mute', 'Silence this slice; its time slot stays'],
+                 ['SKIP', 'skip', 'Remove this slice from the pattern; the others stretch to fill the cycle'],
+                 ['REV',  'rev',  'Play this slice backwards'],
+                 ['GRAIN', 'grain', 'Change pitch without changing speed (granular)']];
+const sliceKnobs = [], sliceCols = [], sliceToggles = [], sliceMut = [];
 for (let i = 0; i < 8; i++) {
   const col = document.createElement('div');
-  col.className = 'col'; col.innerHTML = `<h3>${i + 1}</h3>`;
+  col.className = 'col';
+  col.innerHTML = `<h3>${i + 1}</h3><div class="tog"></div><div class="mut" title="What MUTATE changed this loop"></div><div class="grid2"></div>`;
+  sliceMut.push(col.querySelector('.mut'));
   $('slices').appendChild(col); sliceCols.push(col);
-  const defs = [
-    ['ATK',   'atk',   0,   v => fmtS(atkMap(v)),                atkMap],
-    ['LEN',   'len',   0.5, v => `×${lenMult(v).toFixed(2)} time`, lenMult],
-    ['PITCH', 'pitch', 0.5, v => { const st = pitchMap(v); return `${st > 0 ? '+' : ''}${st} st`; }, pitchMap],
-    ['GAP',   'gap',   0,   v => `${Math.round(gapMap(v) * 100)}% rest`, gapMap],
-  ];
-  for (const [name, key, def, fmt, map] of defs) {
-    const el = document.createElement('div'); el.className = 'knob small'; col.appendChild(el);
-    sliceKnobs.push(makeKnob(el, { name, def, fmt, onChange: v => setSliceParam(i, key, map(v)) }));
+  for (const [name, key, title] of TOGGLES) {
+    const b = document.createElement('button'); b.textContent = name; b.title = title;
+    b.addEventListener('click', () => setToggle(i, key, b, !sliceParams[i][key]));
+    col.querySelector('.tog').appendChild(b); sliceToggles.push([i, key, b]);
+  }
+  for (const [name, key, def, steps, fmt, map] of SLICE_KNOBS) {
+    const el = document.createElement('div'); el.className = 'knob small'; col.querySelector('.grid2').appendChild(el);
+    sliceKnobs.push(makeKnob(el, { name, def, steps, fmt, onChange: v => setSliceParam(i, key, map(v)) }));
   }
 }
-$('slice-reset').addEventListener('click', () => sliceKnobs.forEach(k => k.reset()));
+function setToggle(i, key, b, on) {
+  setSliceParam(i, key, on); b.classList.toggle('on', on);
+  sliceCols[i].classList.toggle('muted', sliceParams[i].mute || sliceParams[i].skip);
+}
+$('slice-reset').addEventListener('click', () => {
+  sliceKnobs.forEach(k => k.reset());
+  sliceToggles.forEach(([i, key, b]) => setToggle(i, key, b, false));
+});
 
 // ---------- demo source: muted Karplus-Strong plucks ----------
 function makeDemo(ctx) {
@@ -600,9 +954,9 @@ $('file').addEventListener('change', async (e) => {
   e.target.value = '';
 });
 
-// ---------- start ----------
-$('start').addEventListener('click', async () => {
-  if (ac) return;
+// ---------- power: one on/off button ----------
+$('start').addEventListener('click', () => ac ? powerOff() : powerOn());
+async function powerOn() {
   if (!window.isSecureContext || !window.AudioWorkletNode) {
     status('This page needs a secure context for AudioWorklet: open it from http://localhost or as a local file in Chrome/Edge.');
     return;
@@ -625,17 +979,18 @@ $('start').addEventListener('click', async () => {
   setRunning(true);
   await setSource($('source').value);
   if (!drawing) { drawing = true; requestAnimationFrame(draw); }
-});
+}
 
-const engineControls = ['source', 'kill', 'rec', 'capture', 'dub', 'scramble', 'reset', 'clear'];
+const engineControls = ['source', 'stop', 'rec', 'capture', 'dub', 'scramble', 'reset', 'clear'];
 let drawing = false;
 function setRunning(on) {
-  $('start').disabled = on; $('start').textContent = on ? 'Audio on' : 'Start audio';
+  $('start').textContent = on ? '⏻ Audio on' : '⏻ Start audio';
+  $('start').classList.toggle('live', on);
   engineControls.forEach(id => $(id).disabled = !on);
 }
 
-// ---------- kill switch: silence everything, release the input, tear down the engine ----------
-async function kill() {
+// ---------- power off: silence everything, release the input, tear down the engine (erases the loop) ----------
+async function powerOff() {
   if (!ac) return;
   const ctx = ac;
   if (recording) resetGrabUI();                   // an unfinished pass is dropped
@@ -643,11 +998,25 @@ async function kill() {
   stopSource();
   if (node) { node.port.onmessage = null; node.disconnect(); node = null; }
   wave = null; tick = { playing: false, dubbing: false, order: [], step: 0 };
+  stopped = false; showStopped();
   setRunning(false);
-  status('Killed: all audio stopped and input released. Press “Start audio” to start again.');
+  status('Audio off: engine closed and input released. Press “Start audio” to turn it back on.');
   await ctx.close();
 }
-$('kill').addEventListener('click', kill);
+
+// ---------- STOP / PLAY: silence the performance but keep the loop and all settings ----------
+let stopped = false, stopClickAt = 0;
+function setStopped(on) {
+  if (!node || on === stopped) return;
+  stopped = on; stopClickAt = performance.now();
+  if (on && recording) resetGrabUI();
+  send({ type: 'stop', on });
+  showStopped();
+  status(on ? 'Stopped: silent, loop and settings kept. PLAY (K) restarts from step 1; CAPTURE grabs a new loop.'
+            : 'Playing from step 1.', 4000);
+}
+function showStopped() { $('stop').textContent = stopped ? 'PLAY' : 'STOP'; $('stop').classList.toggle('stopped', stopped); }
+$('stop').addEventListener('click', () => setStopped(!stopped));
 
 // ---------- footswitches ----------
 const send = (m) => node && node.port.postMessage(m);
@@ -664,8 +1033,10 @@ const actions = {
 for (const id of Object.keys(actions)) $(id).addEventListener('click', actions[id]);
 const keys = { w: 'rec', ' ': 'capture', d: 'dub', s: 'scramble', r: 'reset', x: 'clear', escape: 'clear', h: 'half' };
 document.addEventListener('keydown', (e) => {
-  if (e.key.toLowerCase() === 'k' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); kill(); return; }
-  if (e.repeat || !node || e.target.tagName === 'SELECT' || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.repeat || e.target.tagName === 'SELECT' || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key.toLowerCase() === 't') { e.preventDefault(); tap(); return; }
+  if (!node) return;
+  if (e.key.toLowerCase() === 'k') { e.preventDefault(); setStopped(!stopped); return; }
   const a = keys[e.key.toLowerCase()]; if (!a) return;
   e.preventDefault(); actions[a]();
 });
@@ -679,6 +1050,7 @@ let recording = false, recChunks = [], recSamples = 0, recRate = 48000;
 function grabLoop() {
   if (!node || recording) return;
   if (!tick.playing) { status('Nothing to download yet: press CAPTURE first.', 4000); return; }
+  if (stopped) { status('Stopped: press PLAY first, then DOWNLOAD.', 4000); return; }
   recChunks = []; recSamples = 0; recRate = ac.sampleRate; recording = true;
   $('rec').classList.add('on'); $('rec').textContent = 'SAVING…';
   node.port.postMessage({ type: 'grab' });
@@ -734,9 +1106,14 @@ function draw() {
 
   $('meter').style.width = Math.min(100, Math.max(0, (20 * Math.log10(tick.inLevel || 1e-6) + 60) / 60 * 100)) + '%';
   $('dub').classList.toggle('on', !!tick.dubbing);
+  // CAPTURE (or MIDI) can resume a stopped performance in the engine: follow it, unless the user just clicked
+  if (node && tick.stopped !== undefined && tick.stopped !== stopped && performance.now() - stopClickAt > 300) {
+    stopped = tick.stopped; showStopped();
+  }
+  if (tick.mut) sliceMut.forEach((el, i) => { const t = tick.mut[i] ? '~ ' + tick.mut[i] : ''; if (el.textContent !== t) el.textContent = t; });
   const nSlices = wave ? wave.starts.length : 0;
   sliceCols.forEach((c, i) => {
-    c.classList.toggle('cur', !!(wave && tick.playing && !tick.gap && i === tick.slice));
+    c.classList.toggle('cur', !!(wave && tick.playing && tick.active && tick.active.includes(i)));
     c.classList.toggle('unused', i >= nSlices);
   });
 
@@ -748,10 +1125,10 @@ function draw() {
   }
   const L = wave.loopLen, X = (s) => s / L * W, mid = H / 2;
 
-  // region the current step is reading
-  if (tick.playing && wave.starts[tick.slice] !== undefined) {
+  // audio the latest note is reading
+  if (tick.playing && tick.head >= 0) {
     g.fillStyle = 'rgba(95,212,196,0.16)';
-    const s = wave.starts[tick.slice], e = s + Math.round(tick.stepLen * (tick.rate || 1));
+    const s = tick.rLo, e = s + Math.round(tick.rLen);
     g.fillRect(X(s), 0, X(Math.min(e, L)) - X(s), H);
     if (e > L) g.fillRect(0, 0, X(e - L), H);
   }
@@ -772,7 +1149,7 @@ function draw() {
     g.fillText(String(i + 1), X(s) + 3 * dpr, 13 * dpr);
   });
   // playhead
-  if (tick.playing) { g.fillStyle = '#ffffff'; g.fillRect(X(tick.head), 0, 2 * dpr, H); }
+  if (tick.playing && tick.head >= 0) { g.fillStyle = '#ffffff'; g.fillRect(X(tick.head), 0, 2 * dpr, H); }
 
   // sequence LEDs: slice number at each step, current step lit
   const leds = (tick.order || []).map((s, i) => `${s}:${i === tick.step ? 1 : 0}`).join(',');
@@ -781,7 +1158,9 @@ function draw() {
     $('leds').innerHTML = (tick.order || []).map((s, i) =>
       `<div class="led${i === tick.step ? ' cur' : ''}">${s + 1}</div>`).join('');
   }
-  if (tick.playing && performance.now() > statusHold) status(`Loop ${((tick.cycleLen || L) / wave.sr).toFixed(1)} s · pattern ×${tick.passes || 1} per loop · ${wave.starts.length} steps${wave.grid ? ' (no clear onsets → even grid)' : ''}` +
+  const tempoTxt = tempo.mode === 'sec' ? '' : ` (${tempo.bpm.toFixed(tempo.mode === 'midi' ? 1 : 0)} BPM · ${tempo.beats * (params.half ? 0.5 : 1)} beats${tempo.mode === 'midi' ? ', MIDI' : ''})`;
+  if (stopped && performance.now() > statusHold) status('Stopped — loop and settings kept. PLAY (K) to continue.');
+  else if (tick.playing && performance.now() > statusHold) status(`Loop ${((tick.cycleLen || L) / wave.sr).toFixed(2)} s${tempoTxt} · pattern ×${tick.passes || 1} per loop · ${wave.starts.length} steps${wave.grid ? ' (no clear onsets → even grid)' : ''}` +
                            `${tick.dubbing ? ' · overdubbing into the loop' : ''}`);
 }
 </script>
