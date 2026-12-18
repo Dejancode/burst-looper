@@ -103,7 +103,7 @@
   <div class="row">
     <button id="start" title="Turn audio on / off (off closes the audio engine and erases the loop)">⏻ Start audio</button>
     <button id="stop" disabled title="Stop the performance: silence everything but keep the loop and settings; press again to play (K)">STOP</button>
-    <button id="rec" disabled title="Download one full pass of the pattern as a seamless 24-bit WAV loop (W)">DOWNLOAD</button>
+    <button id="rec" disabled title="Download one full loop cycle as two seamless 24-bit WAVs: wet (the pattern) and dry (W)">DOWNLOAD</button>
     <span class="label">SOURCE</span>
     <select id="source" disabled>
       <option value="demo">Demo pattern (built-in)</option>
@@ -241,7 +241,7 @@ class BurstProcessor extends AudioWorkletProcessor {
       gran: false, dir: 1, r: 1, ph0: 0, ph1: 0.5, an0: 0, an1: 0 }));
     this.lastV = null;
     // loop grabber: 0 idle, 1 waiting for step 1, 2 recording one full pattern pass (wet only)
-    this.grab = 0; this.recBuf = new Float32Array(8192); this.recN = 0;
+    this.grab = 0; this.recBuf = new Float32Array(8192); this.recDry = new Float32Array(8192); this.recN = 0;
     this.inEnv = 0; this.inDecay = Math.exp(-1 / (0.15 * sr));
     this.blocks = 0; this.waveTimer = 0;
     this.port.onmessage = (e) => this.onMsg(e.data);
@@ -440,11 +440,11 @@ class BurstProcessor extends AudioWorkletProcessor {
     if (this.grab) { this.grab = 0; this.recN = 0; this.port.postMessage({ type: 'rec', cancel: true }); }
   }
 
-  recSample(v) {
-    this.recBuf[this.recN++] = v;
+  recSample(v, d) {                                // wet + dry of the same sample, for the two DOWNLOAD files
+    this.recDry[this.recN] = d; this.recBuf[this.recN++] = v;
     if (this.recN === this.recBuf.length) {
-      this.port.postMessage({ type: 'rec', data: this.recBuf }, [this.recBuf.buffer]);
-      this.recBuf = new Float32Array(8192); this.recN = 0;
+      this.port.postMessage({ type: 'rec', data: this.recBuf, dry: this.recDry }, [this.recBuf.buffer, this.recDry.buffer]);
+      this.recBuf = new Float32Array(8192); this.recDry = new Float32Array(8192); this.recN = 0;
     }
   }
 
@@ -598,14 +598,15 @@ class BurstProcessor extends AudioWorkletProcessor {
       let dry = x;
       if (this.playing) {
         if (this.p.dryLoop) dry = this.loop[this.dubPos];  // DRY = LOOP: the captured loop, input not heard
-        if (this.grab === 2) this.recSample(wet);
+        if (this.grab === 2) this.recSample(wet, dry);
         if (++this.cyclePos >= this.cycleLen) {         // cycle boundary: exactly CLOCK long
           const passes = this.cycR;                     // (ringing notes carry over: seamless loop)
           this.startCycle();
           if (this.grab === 1) this.grab = 2;            // DOWNLOAD records exactly one cycle
           else if (this.grab === 2) {
             this.grab = 0;
-            this.port.postMessage({ type: 'rec', data: this.recBuf.slice(0, this.recN), done: true,
+            this.port.postMessage({ type: 'rec', data: this.recBuf.slice(0, this.recN),
+                                    dry: this.recDry.slice(0, this.recN), done: true,
                                     steps: this.order.length, passes });
             this.recN = 0;
           }
@@ -1082,38 +1083,44 @@ document.addEventListener('keydown', (e) => {
 let statusHold = 0;                               // keep one-off messages visible for a moment
 function status(t, holdMs = 0) { $('status').textContent = t; statusHold = performance.now() + holdMs; }
 
-// ---------- DOWNLOAD: one full pattern pass -> seamless 24-bit WAV loop ----------
-// The worklet waits for step 1, records the wet sequence until the pattern wraps, then sends it.
-let recording = false, recChunks = [], recSamples = 0, recRate = 48000;
+// ---------- DOWNLOAD: one full cycle -> two seamless, sample-aligned 24-bit WAVs (wet + dry) ----------
+// The worklet waits for the cycle start, records wet (pattern + FX) and dry (live input, or the captured
+// loop when DRY = LOOP) for exactly one cycle, then sends both.
+let recording = false, recChunks = [], dryChunks = [], recSamples = 0, recRate = 48000;
 function grabLoop() {
   if (!node || recording) return;
   if (!tick.playing) { status('Nothing to download yet: press CAPTURE first.', 4000); return; }
   if (stopped) { status('Stopped: press PLAY first, then DOWNLOAD.', 4000); return; }
-  recChunks = []; recSamples = 0; recRate = ac.sampleRate; recording = true;
+  recChunks = []; dryChunks = []; recSamples = 0; recRate = ac.sampleRate; recording = true;
   $('rec').classList.add('on'); $('rec').textContent = 'SAVING…';
   node.port.postMessage({ type: 'grab' });
 }
 function resetGrabUI() {
-  recording = false; recChunks = [];
+  recording = false; recChunks = []; dryChunks = [];
   $('rec').classList.remove('on'); $('rec').textContent = 'DOWNLOAD';
 }
 function onRecChunk(m) {
   if (m.cancel) { if (recording) { resetGrabUI(); status('Download cancelled (loop changed).', 4000); } return; }
   if (!recording) return;
-  recChunks.push(m.data); recSamples += m.data.length;
+  recChunks.push(m.data); dryChunks.push(m.dry); recSamples += m.data.length;
   if (m.done) finishRec(m.steps, m.passes);
 }
-function finishRec(steps, passes) {
-  const blob = encodeWav(recChunks, recSamples, recRate);
-  resetGrabUI();
-  window.__lastWav = blob;
-  const d = new Date(), pad = (n) => String(n).padStart(2, '0');
-  const name = `burst-loop-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.wav`;
+function saveBlob(blob, name) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-  status(`Saved ${name} (${(recSamples / recRate).toFixed(3)} s = one CLOCK cycle, ${steps} steps × ${passes}, 24-bit WAV).`, 6000);
+}
+function finishRec(steps, passes) {
+  const wet = encodeWav(recChunks, recSamples, recRate), dry = encodeWav(dryChunks, recSamples, recRate);
+  resetGrabUI();
+  window.__lastWav = wet; window.__lastDryWav = dry;
+  const d = new Date(), pad = (n) => String(n).padStart(2, '0');
+  const base = `burst-loop-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  saveBlob(wet, `${base}-wet.wav`);
+  setTimeout(() => saveBlob(dry, `${base}-dry.wav`), 300);   // a short gap so browsers accept the 2nd file
+  status(`Saved ${base}-wet.wav + -dry.wav (${(recSamples / recRate).toFixed(3)} s each = one cycle, ${steps} steps × ${passes}, ` +
+         `dry = ${params.dryLoop ? 'captured loop' : 'live input'}, 24-bit WAV). If only one file appears, allow multiple downloads for this site.`, 8000);
 }
 function encodeWav(chunks, total, sr) {          // mono, 24-bit PCM, little-endian
   const bps = 3, dataLen = total * bps, buf = new ArrayBuffer(44 + dataLen), dv = new DataView(buf);

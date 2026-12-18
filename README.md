@@ -9,6 +9,7 @@ slices the loop at note onsets into up to 8 steps and plays them back as a seque
 - Controls: CLOCK, LENGTH, CHOPPA (slice sensitivity), MIX, SWING, HALF; CAPTURE, OVERDUB, SCRAMBLE,
   RESET ORDER, CLEAR; STOP/PLAY (keeps the loop); one power button turns audio on and off.
 - DRY switch (L): LIVE IN (hear the input, OVERDUB possible) or LOOP (the captured loop repeats as the dry sound).
+- DOWNLOAD (W): one loop cycle as two seamless 24-bit WAVs, -wet (the pattern) and -dry (input or captured loop).
 - Tempo: CLOCK in seconds, BPM + beats per loop (TAP tempo), or MIDI clock in (Web MIDI: Start/Stop/Continue follow).
 - Scale lock for PITCH; global filter (LP/BP/HP, cutoff, resonance); delay synced to the loop's beat with feedback.
 - Per slice: attack, length, pitch, gate (legato above 100 %), velocity, nudge, ratchet, chance,
