@@ -98,12 +98,12 @@
     <div class="knob" id="k-length"></div>
     <div class="knob" id="k-modify"></div>
     <div class="knob" id="k-mix"></div>
-    <button id="half" title="Halve the captured loop length (H)">HALF</button>
+    <button id="half" title="Halve the loop length (H)">HALF</button>
   </div>
 
   <div class="row">
     <span class="label">PER SLICE</span>
-    <span class="sub">attack · length (× LENGTH) · pitch · silence after — settings follow the slice when scrambled</span>
+    <span class="sub">attack · share of the time · pitch · silent part of its time — the cycle stays CLOCK long; settings follow the slice when scrambled</span>
     <button id="slice-reset" style="margin-left:auto">Reset slices</button>
   </div>
   <div class="slices" id="slices"></div>
@@ -115,7 +115,7 @@
     <button id="reset" disabled>RESET ORDER<kbd>R</kbd></button>
     <button id="clear" disabled>CLEAR<kbd>X / Esc</kbd></button>
   </div>
-  <div class="status" id="status">Press “Start audio”. CLOCK and HALF set the length of the next capture.</div>
+  <div class="status" id="status">Press “Start audio”. CLOCK (×½ with HALF) sets the loop length: the captured audio and the full pattern cycle.</div>
 </div>
 
 <!-- ======================= AudioWorklet (DSP) ======================= -->
@@ -132,7 +132,8 @@ class BurstProcessor extends AudioWorkletProcessor {
     this.loopLen = 0;
     this.playing = false;
     this.dubbing = false;
-    this.p = { clock: 2, half: false, length: 0.2, modify: 0.5, mix: 0.6 };
+    // passes = how many times the pattern plays per CLOCK cycle (LENGTH knob)
+    this.p = { clock: 2, half: false, passes: 2, modify: 0.5, mix: 0.6 };
     this.fb = 0.9;                                 // overdub feedback (sound-on-sound decay)
     this.starts = [0]; this.order = [0]; this.grid = false;
     this.step = 0; this.stepPos = 0;
@@ -142,7 +143,10 @@ class BurstProcessor extends AudioWorkletProcessor {
     // per-slice settings (indexed by slice, so they travel with the slice when scrambled)
     this.sp = Array.from({ length: 8 }, () => ({ atk: 0.005, len: 1, pitch: 0, gap: 0 }));
     this.phase = 0; this.phasePos = 0;            // phase 0 = playing slice, 1 = silent gap
-    this.curLen = 1; this.curGap = 0; this.curRate = 1; this.curAtk = 1; this.atkG = 1;
+    this.curLen = 1; this.curRate = 1; this.curAtk = 1; this.atkG = 1;
+    // master cycle: always exactly CLOCK (x0.5 with HALF) long; steps are fitted inside it
+    this.cycleLen = 1; this.cyclePos = 0; this.cycR = 1; this.pass = 0;
+    this.slotEnd = 1; this.soundEnd = 1;
     this.oldRate = 1; this.oldG = 1;
     // loop grabber: 0 idle, 1 waiting for step 1, 2 recording one full pattern pass (wet only)
     this.grab = 0; this.recBuf = new Float32Array(8192); this.recN = 0;
@@ -189,21 +193,51 @@ class BurstProcessor extends AudioWorkletProcessor {
     this.step = 0;
     this.detect();
     this.xf = 0; this.dubPos = 0;
-    this.startStep(false);
+    this.startCycle(false);
     this.playing = true;
     this.postWave();
   }
 
-  // Begin the current step: jump to its slice and load that slice's attack/length/pitch/gap.
+  cycleTarget() {
+    return Math.max(this.xfLen * 8, Math.round(this.p.clock * (this.p.half ? 0.5 : 1) * sampleRate));
+  }
+
+  // New cycle: freeze its length (CLOCK) and pass count (LENGTH), start at step 1.
+  startCycle(xfade) {
+    this.cycleLen = this.cycleTarget();
+    this.cycR = Math.max(1, Math.round(this.p.passes));
+    this.cyclePos = 0; this.pass = 0; this.step = 0;
+    this.startStep(xfade);
+  }
+
+  // Begin the current step. Its time slot is its share of the cycle:
+  //   slot = cycle * LEN_i / (passes * sum of LEN over the pattern)
+  // GAP_i is the silent fraction at the end of the slot; the last slot always ends exactly on the cycle.
   startStep(xfade) {
-    const sr = sampleRate, s = this.order[this.step], p = this.sp[s] || this.sp[0];
+    const n = this.order.length, s = this.order[this.step], p = this.sp[s] || this.sp[0];
     if (xfade) { this.oldHead = this.head; this.oldRate = this.curRate; this.oldG = this.atkG; this.xf = this.xfLen; }
     this.head = this.starts[s];
     this.curRate = Math.pow(2, p.pitch / 12);
-    this.curLen = Math.max(this.xfLen * 2, Math.min(4 * sr, Math.round(this.p.length * p.len * sr)));
-    this.curGap = Math.round(p.gap * sr);
-    this.curAtk = Math.max(this.xfLen, Math.round(p.atk * sr));
+    this.curAtk = Math.max(this.xfLen, Math.round(p.atk * sampleRate));
+    let W = 0, before = 0;
+    for (let k = 0; k < n; k++) {
+      const w = (this.sp[this.order[k]] || this.sp[0]).len;
+      W += w; if (k < this.step) before += w;
+    }
+    const last = this.pass === this.cycR - 1 && this.step === n - 1;
+    const end = last ? this.cycleLen
+                     : Math.round(this.cycleLen * (this.pass * W + before + p.len) / (this.cycR * W));
+    this.slotEnd = Math.min(this.cycleLen, Math.max(this.cyclePos + 2 * this.xfLen, end));
+    const slot = this.slotEnd - this.cyclePos;
+    this.soundEnd = Math.min(this.slotEnd, this.cyclePos + Math.max(2 * this.xfLen, Math.round(slot * (1 - p.gap))));
+    this.curLen = this.soundEnd - this.cyclePos;
     this.phase = 0; this.phasePos = 0; this.atkG = 0;
+  }
+
+  enterGap() {                                     // fade the slice out, stay silent until the slot ends
+    if (this.phase !== 0) return;
+    this.oldHead = this.head; this.oldRate = this.curRate; this.oldG = this.atkG; this.xf = this.xfLen;
+    this.phase = 1;
   }
 
   cancelGrab() {
@@ -327,23 +361,25 @@ class BurstProcessor extends AudioWorkletProcessor {
           this.xf--;
         }
         if (this.grab === 2) this.recSample(v);
-        if (++this.phasePos >= (this.phase === 0 ? this.curLen : this.curGap)) {
-          if (this.phase === 0 && this.curGap > 0) {    // slice done -> fade out into silence
-            this.oldHead = this.head; this.oldRate = this.curRate; this.oldG = this.atkG; this.xf = xfLen;
-            this.phase = 1; this.phasePos = 0;
-          } else {                                      // next step
-            this.step = (this.step + 1) % this.order.length;
-            this.startStep(this.phase === 0);
-            if (this.step === 0) {                      // pattern wraps: start or finish the grab
-              if (this.grab === 1) this.grab = 2;
-              else if (this.grab === 2) {
-                this.grab = 0;
-                this.port.postMessage({ type: 'rec', data: this.recBuf.slice(0, this.recN), done: true,
-                                        steps: this.order.length });
-                this.recN = 0;
-              }
-            }
+        this.phasePos++;
+        if (++this.cyclePos >= this.cycleLen) {         // cycle boundary: exactly CLOCK long
+          const passes = this.cycR;
+          this.startCycle(this.phase === 0);
+          if (this.grab === 1) this.grab = 2;            // DOWNLOAD records exactly one cycle
+          else if (this.grab === 2) {
+            this.grab = 0;
+            this.port.postMessage({ type: 'rec', data: this.recBuf.slice(0, this.recN), done: true,
+                                    steps: this.order.length, passes });
+            this.recN = 0;
           }
+        } else if (this.cyclePos >= this.slotEnd) {     // next step
+          if (++this.step >= this.order.length) { this.step = 0; this.pass++; }
+          if (this.pass >= this.cycR) {                 // slots used up early (knobs moved): rest to cycle end
+            this.enterGap(); this.slotEnd = this.cycleLen;
+            this.step = this.order.length - 1; this.pass = this.cycR - 1;
+          } else this.startStep(this.phase === 0);
+        } else if (this.phase === 0 && this.cyclePos >= this.soundEnd) {
+          this.enterGap();                              // GAP: silent rest of the slot
         }
         if (this.dubbing) {                             // overdub: loop only, never the step list
           const d = this.loop[this.dubPos] * this.fb + x;
@@ -362,6 +398,7 @@ class BurstProcessor extends AudioWorkletProcessor {
       this.port.postMessage({ type: 'tick', playing: this.playing, dubbing: this.dubbing,
         step: this.step, slice: this.order[this.step], order: this.order.slice(),
         head: this.head, stepLen: this.curLen, rate: this.curRate, gap: this.phase === 1,
+        cycleLen: this.cycleLen, passes: this.cycR,
         inLevel: this.inEnv });
     }
     if (this.dubbing && (this.waveTimer += n) > sampleRate * 0.4) { this.waveTimer = 0; this.postWave(); }
@@ -378,7 +415,7 @@ let ac = null, node = null, srcNode = null, stream = null;
 let wave = null, tick = { playing: false, dubbing: false, order: [], step: 0 };
 window.__burst = { get wave() { return wave; }, get tick() { return tick; } };
 
-const params = { clock: 2, half: false, length: 0.2, modify: 0.5, mix: 0.6 };
+const params = { clock: 2, half: false, passes: 2, modify: 0.5, mix: 0.6 };
 function setParam(key, value) {
   params[key] = value;
   if (node) node.port.postMessage({ type: 'param', key, value });
@@ -430,19 +467,22 @@ function makeKnob(el, { name, def, fmt, onChange, steps = 0 }) {
 const expMap = (lo, hi) => (v) => lo * Math.pow(hi / lo, v);
 const CLOCK_MIN = 0.2, CLOCK_MAX = 8, CLOCK_STEPS = Math.round((CLOCK_MAX - CLOCK_MIN) / 0.1); // 0.1 s detents
 const clockMap = (v) => Math.round((CLOCK_MIN + v * (CLOCK_MAX - CLOCK_MIN)) * 10) / 10;
-const lengthMap = expMap(0.03, 1);
+// LENGTH = how long one pass of the pattern is, as a fraction of the CLOCK cycle (1/16 .. 1/1)
+const PASSES = [16, 12, 8, 6, 4, 3, 2, 1];
+const passesMap = (v) => PASSES[Math.round(v * (PASSES.length - 1))];
 const inv = (lo, hi, x) => Math.log(x / lo) / Math.log(hi / lo);
 const fmtS = (s) => s < 1 ? `${Math.round(s * 1000)} ms` : `${s.toFixed(2)} s`;
 
 makeKnob($('k-clock'),  { name: 'CLOCK',  def: (2 - CLOCK_MIN) / (CLOCK_MAX - CLOCK_MIN), steps: CLOCK_STEPS, fmt: v => `${clockMap(v).toFixed(1)} s`,  onChange: v => setParam('clock', clockMap(v)) });
-makeKnob($('k-length'), { name: 'LENGTH', def: inv(0.03, 1, 0.2), fmt: v => fmtS(lengthMap(v)), onChange: v => setParam('length', lengthMap(v)) });
+makeKnob($('k-length'), { name: 'LENGTH', def: PASSES.indexOf(2) / (PASSES.length - 1), steps: PASSES.length - 1,
+  fmt: v => `1/${passesMap(v)} loop`.replace('1/1 loop', 'full loop'), onChange: v => setParam('passes', passesMap(v)) });
 makeKnob($('k-modify'), { name: 'CHOPPA', def: 0.5, fmt: v => `slices ${Math.round(v * 100)}%`, onChange: v => setParam('modify', v) });
 makeKnob($('k-mix'),    { name: 'MIX',    def: 0.6, fmt: v => `${Math.round(v * 100)}% wet`,   onChange: v => setParam('mix', v) });
 
 // ---------- per-slice controls: 8 columns x (ATK, LEN, PITCH, GAP) ----------
 const sliceParams = Array.from({ length: 8 }, () => ({ atk: 0.005, len: 1, pitch: 0, gap: 0 }));
 const atkMap = expMap(0.005, 0.5), lenMult = expMap(0.25, 4);
-const pitchMap = (v) => Math.round(-12 + 24 * v), gapMap = (v) => v * v;   // gap 0..1 s
+const pitchMap = (v) => Math.round(-12 + 24 * v), gapMap = (v) => v * 0.9;   // silent part of the slot: 0..90 %
 function setSliceParam(i, key, value) {
   sliceParams[i][key] = value;
   if (node) node.port.postMessage({ type: 'slice', index: i, key, value });
@@ -454,9 +494,9 @@ for (let i = 0; i < 8; i++) {
   $('slices').appendChild(col); sliceCols.push(col);
   const defs = [
     ['ATK',   'atk',   0,   v => fmtS(atkMap(v)),                atkMap],
-    ['LEN',   'len',   0.5, v => `×${lenMult(v).toFixed(2)}`,     lenMult],
+    ['LEN',   'len',   0.5, v => `×${lenMult(v).toFixed(2)} time`, lenMult],
     ['PITCH', 'pitch', 0.5, v => { const st = pitchMap(v); return `${st > 0 ? '+' : ''}${st} st`; }, pitchMap],
-    ['GAP',   'gap',   0,   v => fmtS(gapMap(v)),                gapMap],
+    ['GAP',   'gap',   0,   v => `${Math.round(gapMap(v) * 100)}% rest`, gapMap],
   ];
   for (const [name, key, def, fmt, map] of defs) {
     const el = document.createElement('div'); el.className = 'knob small'; col.appendChild(el);
@@ -651,9 +691,9 @@ function onRecChunk(m) {
   if (m.cancel) { if (recording) { resetGrabUI(); status('Download cancelled (loop changed).', 4000); } return; }
   if (!recording) return;
   recChunks.push(m.data); recSamples += m.data.length;
-  if (m.done) finishRec(m.steps);
+  if (m.done) finishRec(m.steps, m.passes);
 }
-function finishRec(steps) {
+function finishRec(steps, passes) {
   const blob = encodeWav(recChunks, recSamples, recRate);
   resetGrabUI();
   window.__lastWav = blob;
@@ -663,7 +703,7 @@ function finishRec(steps) {
   a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-  status(`Saved ${name} (${(recSamples / recRate).toFixed(3)} s, ${steps} steps, 24-bit WAV).`, 6000);
+  status(`Saved ${name} (${(recSamples / recRate).toFixed(3)} s = one CLOCK cycle, ${steps} steps × ${passes}, 24-bit WAV).`, 6000);
 }
 function encodeWav(chunks, total, sr) {          // mono, 24-bit PCM, little-endian
   const bps = 3, dataLen = total * bps, buf = new ArrayBuffer(44 + dataLen), dv = new DataView(buf);
@@ -741,7 +781,7 @@ function draw() {
     $('leds').innerHTML = (tick.order || []).map((s, i) =>
       `<div class="led${i === tick.step ? ' cur' : ''}">${s + 1}</div>`).join('');
   }
-  if (tick.playing && performance.now() > statusHold) status(`Loop ${fmtS(L / wave.sr)} · ${wave.starts.length} steps${wave.grid ? ' (no clear onsets → even grid)' : ''}` +
+  if (tick.playing && performance.now() > statusHold) status(`Loop ${((tick.cycleLen || L) / wave.sr).toFixed(1)} s · pattern ×${tick.passes || 1} per loop · ${wave.starts.length} steps${wave.grid ? ' (no clear onsets → even grid)' : ''}` +
                            `${tick.dubbing ? ' · overdubbing into the loop' : ''}`);
 }
 </script>
