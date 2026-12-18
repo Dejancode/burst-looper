@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Burst-style micro-looper</title>
+<style>
+  :root { --bg:#141416; --panel:#1f1f23; --panel2:#2a2a30; --ink:#e9e6df; --mute:#8d8a84;
+          --accent:#ff7a3d; --accent2:#5fd4c4; --line:#3a3a42; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.4 system-ui, "Segoe UI", sans-serif;
+         display:flex; justify-content:center; padding:24px; }
+  .pedal { width:min(940px,100%); background:var(--panel); border:1px solid var(--line); border-radius:18px;
+           padding:22px 24px; box-shadow:0 20px 60px #0008; }
+  header { display:flex; justify-content:space-between; align-items:baseline; gap:12px; flex-wrap:wrap; }
+  h1 { font-size:18px; letter-spacing:.14em; text-transform:uppercase; margin:0; }
+  .sub { color:var(--mute); font-size:12px; }
+  .row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:16px; }
+  select, button { font:inherit; color:var(--ink); background:var(--panel2); border:1px solid var(--line);
+                   border-radius:8px; padding:7px 12px; }
+  button { cursor:pointer; }
+  button:hover:not(:disabled) { border-color:#5a5a66; }
+  button:disabled { opacity:.4; cursor:default; }
+  button.on { background:var(--accent); color:#1a1208; border-color:var(--accent); }
+  button.flash { background:var(--accent2); color:#06201c; border-color:var(--accent2); }
+  #start { background:var(--accent); color:#1a1208; border-color:var(--accent); font-weight:600; }
+  #kill { background:#c8342c; color:#fff; border-color:#e0453c; font-weight:700; letter-spacing:.1em; }
+  canvas { width:100%; height:190px; display:block; background:#0f0f11; border-radius:10px;
+           border:1px solid var(--line); margin-top:16px; }
+  .knobs { display:grid; grid-template-columns:repeat(4,1fr) auto; gap:12px; margin-top:18px; align-items:center; }
+  .knob { display:flex; flex-direction:column; align-items:center; gap:2px; user-select:none; }
+  .knob svg { width:78px; height:78px; cursor:ns-resize; touch-action:none; }
+  .knob .name { font-size:12px; letter-spacing:.16em; }
+  .knob .val { font-size:12px; color:var(--mute); font-variant-numeric:tabular-nums; }
+  .trk { fill:none; stroke:var(--panel2); stroke-width:6; stroke-linecap:round; }
+  .arc { fill:none; stroke:var(--accent); stroke-width:6; stroke-linecap:round; }
+  .cap { fill:#2f2f36; stroke:var(--line); }
+  .ptr { stroke:var(--ink); stroke-width:3; stroke-linecap:round; }
+  .leds { display:flex; gap:6px; }
+  .led { width:34px; height:26px; border-radius:6px; background:var(--panel2); border:1px solid var(--line);
+         display:flex; align-items:center; justify-content:center; font-size:12px; color:var(--mute);
+         font-variant-numeric:tabular-nums; }
+  .led.cur { background:var(--accent2); color:#06201c; border-color:var(--accent2); }
+  .meter { flex:1; min-width:160px; height:10px; background:var(--panel2); border-radius:5px; overflow:hidden;
+           border:1px solid var(--line); }
+  .meter > div { height:100%; width:0; background:linear-gradient(90deg,var(--accent2),var(--accent)); }
+  .foot { display:grid; grid-template-columns:repeat(5,1fr); gap:10px; margin-top:18px; }
+  .foot button { padding:14px 6px; border-radius:12px; font-weight:600; letter-spacing:.08em; }
+  .foot kbd { display:block; font:400 11px system-ui; color:var(--mute); margin-top:3px; }
+  .foot button.on kbd, .foot button.flash kbd { color:#3a2410; }
+  .status { color:var(--mute); font-size:12px; min-height:1.4em; margin-top:12px; }
+  .label { font-size:12px; color:var(--mute); letter-spacing:.1em; }
+  .slices { display:grid; grid-template-columns:repeat(8,1fr); gap:6px; margin-top:10px; }
+  .col { background:#25252b; border:1px solid var(--line); border-radius:10px; padding:6px 2px 8px;
+         display:flex; flex-direction:column; align-items:center; gap:4px; transition:opacity .15s; }
+  .col h3 { margin:0; font-size:12px; color:var(--mute); }
+  .col.cur { border-color:var(--accent2); }
+  .col.cur h3 { color:var(--accent2); }
+  .col.unused { opacity:.35; }
+  .knob.small svg { width:48px; height:48px; }
+  .knob.small .name { font-size:10px; letter-spacing:.12em; }
+  .knob.small .val { font-size:10px; white-space:nowrap; }
+</style>
+</head>
+<body>
+<div class="pedal">
+  <header>
+    <h1>Burst · micro-looper</h1>
+    <span class="sub">slice sequencer emulation — always listening</span>
+  </header>
+
+  <div class="row">
+    <button id="start">Start audio</button>
+    <button id="kill" disabled title="Stop all audio immediately and release the input (K)">KILL</button>
+    <span class="label">SOURCE</span>
+    <select id="source" disabled>
+      <option value="demo">Demo pattern (built-in)</option>
+      <option value="file">Audio file…</option>
+      <option value="display">PC / browser-tab audio (share)…</option>
+      <option value="dev:">Audio input (default)</option>
+    </select>
+    <input id="file" type="file" accept="audio/*" hidden>
+    <span class="label">IN</span>
+    <div class="meter"><div id="meter"></div></div>
+  </div>
+
+  <canvas id="wave"></canvas>
+
+  <div class="row">
+    <span class="label">SEQUENCE</span>
+    <div class="leds" id="leds"></div>
+  </div>
+
+  <div class="knobs">
+    <div class="knob" id="k-clock"></div>
+    <div class="knob" id="k-length"></div>
+    <div class="knob" id="k-modify"></div>
+    <div class="knob" id="k-mix"></div>
+    <button id="half" title="Halve the captured loop length (H)">HALF</button>
+  </div>
+
+  <div class="row">
+    <span class="label">PER SLICE</span>
+    <span class="sub">attack · length (× LENGTH) · pitch · silence after — settings follow the slice when scrambled</span>
+    <button id="slice-reset" style="margin-left:auto">Reset slices</button>
+  </div>
+  <div class="slices" id="slices"></div>
+
+  <div class="foot">
+    <button id="capture" disabled>CAPTURE<kbd>Space</kbd></button>
+    <button id="dub" disabled>OVERDUB<kbd>D</kbd></button>
+    <button id="scramble" disabled>SCRAMBLE<kbd>S</kbd></button>
+    <button id="reset" disabled>RESET ORDER<kbd>R</kbd></button>
+    <button id="clear" disabled>CLEAR<kbd>X / Esc</kbd></button>
+  </div>
+  <div class="status" id="status">Press “Start audio”. CLOCK and HALF set the length of the next capture.</div>
+</div>
+
+<!-- ======================= AudioWorklet (DSP) ======================= -->
+<script type="text/worklet" id="worklet-src">
+class BurstProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    const sr = sampleRate;
+    this.maxLen = Math.ceil(8.5 * sr);            // ring holds a bit more than max CLOCK (8 s)
+    this.ring = new Float32Array(this.maxLen);     // always-listening input history
+    this.ringPos = 0;
+    this.loop = new Float32Array(this.maxLen);     // the micro-loop (receives overdubs)
+    this.src = new Float32Array(this.maxLen);      // captured original (slices come from here only)
+    this.loopLen = 0;
+    this.playing = false;
+    this.dubbing = false;
+    this.p = { clock: 2, half: false, length: 0.2, modify: 0.5, mix: 0.6 };
+    this.fb = 0.9;                                 // overdub feedback (sound-on-sound decay)
+    this.starts = [0]; this.order = [0]; this.grid = false;
+    this.step = 0; this.stepPos = 0;
+    this.head = 0; this.oldHead = 0; this.xf = 0;
+    this.xfLen = Math.max(16, Math.round(0.005 * sr)); // 5 ms Hann crossfade between slices
+    this.dubPos = 0;
+    // per-slice settings (indexed by slice, so they travel with the slice when scrambled)
+    this.sp = Array.from({ length: 8 }, () => ({ atk: 0.005, len: 1, pitch: 0, gap: 0 }));
+    this.phase = 0; this.phasePos = 0;            // phase 0 = playing slice, 1 = silent gap
+    this.curLen = 1; this.curGap = 0; this.curRate = 1; this.curAtk = 1; this.atkG = 1;
+    this.oldRate = 1; this.oldG = 1;
+    this.inEnv = 0; this.inDecay = Math.exp(-1 / (0.15 * sr));
+    this.blocks = 0; this.waveTimer = 0;
+    this.port.onmessage = (e) => this.onMsg(e.data);
+  }
+
+  onMsg(m) {
+    switch (m.type) {
+      case 'param':
+        this.p[m.key] = m.value;
+        if (m.key === 'modify' && this.loopLen) { this.detect(); this.postWave(); }
+        break;
+      case 'capture': this.capture(); break;
+      case 'clear':
+        this.playing = false; this.dubbing = false; this.loopLen = 0;
+        this.port.postMessage({ type: 'wave', loopLen: 0 });
+        break;
+      case 'dub': this.dubbing = !!m.on && this.playing; break;
+      case 'slice': this.sp[m.index][m.key] = m.value; break;
+      case 'scramble': this.scramble(); break;
+      case 'reset': this.order = this.starts.map((_, i) => i); break;
+    }
+  }
+
+  capture() {
+    const sr = sampleRate;
+    const want = Math.round(this.p.clock * (this.p.half ? 0.5 : 1) * sr);
+    const len = Math.min(this.maxLen - 1, Math.max(this.xfLen * 4, want));
+    let r = this.ringPos - len; if (r < 0) r += this.maxLen;
+    for (let i = 0; i < len; i++) {
+      const v = this.ring[r];
+      this.loop[i] = v; this.src[i] = v;
+      if (++r >= this.maxLen) r = 0;
+    }
+    this.loopLen = len;
+    this.step = 0;
+    this.detect();
+    this.xf = 0; this.dubPos = 0;
+    this.startStep(false);
+    this.playing = true;
+    this.postWave();
+  }
+
+  // Begin the current step: jump to its slice and load that slice's attack/length/pitch/gap.
+  startStep(xfade) {
+    const sr = sampleRate, s = this.order[this.step], p = this.sp[s] || this.sp[0];
+    if (xfade) { this.oldHead = this.head; this.oldRate = this.curRate; this.oldG = this.atkG; this.xf = this.xfLen; }
+    this.head = this.starts[s];
+    this.curRate = Math.pow(2, p.pitch / 12);
+    this.curLen = Math.max(this.xfLen * 2, Math.min(4 * sr, Math.round(this.p.length * p.len * sr)));
+    this.curGap = Math.round(p.gap * sr);
+    this.curAtk = Math.max(this.xfLen, Math.round(p.atk * sr));
+    this.phase = 0; this.phasePos = 0; this.atkG = 0;
+  }
+
+  read(h) {                                        // linear-interpolated read (for pitch)
+    const LL = this.loopLen, i = h | 0, f = h - i, a = this.loop[i];
+    return a + (this.loop[i + 1 >= LL ? 0 : i + 1] - a) * f;
+  }
+
+  // Envelope follower + hysteresis onset detector over the captured audio.
+  detect() {
+    const sr = sampleRate, N = this.loopLen, x = this.src, hop = 64, nF = Math.floor(N / hop);
+    const env = new Float32Array(nF);
+    const rel = Math.exp(-hop / (0.04 * sr));
+    let e = 0, peak = 0;
+    for (let f = 0; f < nF; f++) {
+      let m = 0; const o = f * hop;
+      for (let j = 0; j < hop; j++) { const v = Math.abs(x[o + j]); if (v > m) m = v; }
+      e = m > e ? m : e * rel;
+      env[f] = e; if (e > peak) peak = e;
+    }
+    const found = [];
+    if (peak > 1e-4) {
+      const thr = peak * (0.55 - 0.5 * this.p.modify);  // MODIFY: 0 = few slices, 1 = many
+      const minGap = Math.round(0.06 * sr / hop);       // 60 ms minimum between steps
+      const preRoll = Math.round(0.002 * sr);
+      const rise = 2.5 - 1.2 * this.p.modify;          // must climb this many x above the dip before it
+      const noise = peak * 0.01;
+      let armed = true, floor = env[0], localMax = 0, last = -1e9;
+      for (let f = 1; f < nF; f++) {
+        const v = env[f];
+        if (!armed) {
+          if (v > localMax) localMax = v;
+          if (v < Math.max(thr * 0.5, localMax * 0.45)) { armed = true; floor = v; }
+        } else {
+          if (v < floor) floor = v;
+          if (v > thr && v > env[f - 1] && v > rise * floor + noise && f - last >= minGap) {
+            found.push({ pos: Math.max(0, (f - 1) * hop - preRoll), str: v - floor });
+            last = f; armed = false; localMax = v;
+          }
+        }
+      }
+    }
+    let starts;
+    if (found.length >= 2) {
+      found.sort((a, b) => b.str - a.str);
+      starts = found.slice(0, 8).map(o => o.pos).sort((a, b) => a - b);
+      this.grid = false;
+    } else {
+      starts = []; for (let k = 0; k < 8; k++) starts.push(Math.floor(k * N / 8));
+      this.grid = true;
+    }
+    this.starts = starts;
+    this.order = starts.map((_, i) => i);
+    this.step = this.step % starts.length;
+  }
+
+  scramble() {
+    const n = this.order.length; if (n < 2 || !this.playing) return;
+    const prev = this.order.slice();
+    for (let tries = 0; tries < 10; tries++) {
+      for (let i = n - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const t = this.order[i]; this.order[i] = this.order[j]; this.order[j] = t;
+      }
+      if (this.order.some((v, i) => v !== prev[i])) break;
+    }
+  }
+
+  postWave() {
+    const N = this.loopLen;
+    if (!N) { this.port.postMessage({ type: 'wave', loopLen: 0 }); return; }
+    const bins = 900, mn = new Float32Array(bins), mx = new Float32Array(bins);
+    for (let b = 0; b < bins; b++) {
+      const s = Math.floor(b * N / bins), e = Math.max(s + 1, Math.floor((b + 1) * N / bins));
+      let lo = 1, hi = -1;
+      for (let i = s; i < e; i++) { const v = this.loop[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+      mn[b] = lo; mx[b] = hi;
+    }
+    this.port.postMessage({ type: 'wave', loopLen: N, sr: sampleRate, min: mn, max: mx,
+                            starts: this.starts.slice(), grid: this.grid });
+  }
+
+  process(inputs, outputs) {
+    const out = outputs[0], L = out[0], R = out.length > 1 ? out[1] : null, n = L.length;
+    const inp = inputs[0];
+    const a = inp && inp.length ? inp[0] : null, b = inp && inp.length > 1 ? inp[1] : null;
+    const mix = this.p.mix;
+    const wetG = this.playing ? Math.min(1, 2 * mix) : 0;
+    const dryG = this.playing ? Math.min(1, 2 * (1 - mix)) : 1;
+    const LL = this.loopLen, xfLen = this.xfLen;
+
+    for (let i = 0; i < n; i++) {
+      const x = a ? (b ? 0.5 * (a[i] + b[i]) : a[i]) : 0;
+      this.ring[this.ringPos] = x; if (++this.ringPos >= this.maxLen) this.ringPos = 0;
+      const ax = Math.abs(x); this.inEnv = ax > this.inEnv ? ax : this.inEnv * this.inDecay;
+
+      let wet = 0;
+      if (this.playing) {
+        let v = 0;
+        if (this.phase === 0) {                         // slice audio with its attack ramp
+          const pp = this.phasePos;
+          this.atkG = pp < this.curAtk ? 0.5 - 0.5 * Math.cos(Math.PI * pp / this.curAtk) : 1;
+          v = this.read(this.head) * this.atkG;
+          this.head += this.curRate; if (this.head >= LL) this.head -= LL;
+        }
+        if (this.xf > 0) {                              // 5 ms Hann fade-out of the previous read
+          const gOut = 0.5 - 0.5 * Math.cos(Math.PI * this.xf / xfLen);
+          v += this.read(this.oldHead) * this.oldG * gOut;
+          this.oldHead += this.oldRate; if (this.oldHead >= LL) this.oldHead -= LL;
+          this.xf--;
+        }
+        if (++this.phasePos >= (this.phase === 0 ? this.curLen : this.curGap)) {
+          if (this.phase === 0 && this.curGap > 0) {    // slice done -> fade out into silence
+            this.oldHead = this.head; this.oldRate = this.curRate; this.oldG = this.atkG; this.xf = xfLen;
+            this.phase = 1; this.phasePos = 0;
+          } else {                                      // next step
+            this.step = (this.step + 1) % this.order.length;
+            this.startStep(this.phase === 0);
+          }
+        }
+        if (this.dubbing) {                             // overdub: loop only, never the step list
+          const d = this.loop[this.dubPos] * this.fb + x;
+          this.loop[this.dubPos] = d > 1 ? 1 : d < -1 ? -1 : d;
+        }
+        if (++this.dubPos >= LL) this.dubPos = 0;
+        wet = v;
+      }
+      let y = dryG * x + wetG * wet;
+      y = y > 1 ? 1 : y < -1 ? -1 : y;
+      L[i] = y; if (R) R[i] = y;
+    }
+
+    if (++this.blocks >= 8) {
+      this.blocks = 0;
+      this.port.postMessage({ type: 'tick', playing: this.playing, dubbing: this.dubbing,
+        step: this.step, slice: this.order[this.step], order: this.order.slice(),
+        head: this.head, stepLen: this.curLen, rate: this.curRate, gap: this.phase === 1,
+        inLevel: this.inEnv });
+    }
+    if (this.dubbing && (this.waveTimer += n) > sampleRate * 0.4) { this.waveTimer = 0; this.postWave(); }
+    return true;
+  }
+}
+registerProcessor('burst', BurstProcessor);
+</script>
+
+<!-- ======================= UI (main thread) ======================= -->
+<script>
+const $ = (id) => document.getElementById(id);
+let ac = null, node = null, srcNode = null, stream = null;
+let wave = null, tick = { playing: false, dubbing: false, order: [], step: 0 };
+window.__burst = { get wave() { return wave; }, get tick() { return tick; } };
+
+const params = { clock: 2, half: false, length: 0.2, modify: 0.5, mix: 0.6 };
+function setParam(key, value) {
+  params[key] = value;
+  if (node) node.port.postMessage({ type: 'param', key, value });
+}
+
+// ---------- knobs ----------
+function polar(cx, cy, r, deg) {
+  const a = deg * Math.PI / 180;
+  return [cx + r * Math.sin(a), cy - r * Math.cos(a)];
+}
+function arcPath(cx, cy, r, a0, a1) {
+  if (a1 - a0 < 0.5) return '';
+  const [x0, y0] = polar(cx, cy, r, a0), [x1, y1] = polar(cx, cy, r, a1);
+  return `M${x0} ${y0} A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1} ${y1}`;
+}
+function makeKnob(el, { name, def, fmt, onChange }) {
+  let v = def;
+  el.innerHTML = `<svg viewBox="0 0 78 78"><path class="trk" d="${arcPath(39, 39, 32, -135, 135)}"/>
+    <path class="arc"/><circle class="cap" cx="39" cy="39" r="22"/><line class="ptr"/></svg>
+    <div class="name">${name}</div><div class="val"></div>`;
+  const svg = el.querySelector('svg'), arc = el.querySelector('.arc'),
+        ptr = el.querySelector('.ptr'), val = el.querySelector('.val');
+  const render = () => {
+    const a = -135 + 270 * v;
+    arc.setAttribute('d', arcPath(39, 39, 32, -135, a));
+    const [x0, y0] = polar(39, 39, 8, a), [x1, y1] = polar(39, 39, 19, a);
+    ptr.setAttribute('x1', x0); ptr.setAttribute('y1', y0);
+    ptr.setAttribute('x2', x1); ptr.setAttribute('y2', y1);
+    val.textContent = fmt(v);
+  };
+  const set = (nv) => { v = Math.min(1, Math.max(0, nv)); render(); onChange(v); };
+  let y0 = 0, v0 = 0;
+  svg.addEventListener('pointerdown', (e) => { svg.setPointerCapture(e.pointerId); y0 = e.clientY; v0 = v; });
+  svg.addEventListener('pointermove', (e) => {
+    if (!svg.hasPointerCapture(e.pointerId)) return;
+    set(v0 + (y0 - e.clientY) / (e.shiftKey ? 800 : 200));
+  });
+  svg.addEventListener('wheel', (e) => { e.preventDefault(); set(v - Math.sign(e.deltaY) * 0.02); }, { passive: false });
+  svg.addEventListener('dblclick', () => set(def));
+  render();
+  return { set, reset: () => set(def) };
+}
+const expMap = (lo, hi) => (v) => lo * Math.pow(hi / lo, v);
+const clockMap = expMap(0.25, 8), lengthMap = expMap(0.03, 1);
+const inv = (lo, hi, x) => Math.log(x / lo) / Math.log(hi / lo);
+const fmtS = (s) => s < 1 ? `${Math.round(s * 1000)} ms` : `${s.toFixed(2)} s`;
+
+makeKnob($('k-clock'),  { name: 'CLOCK',  def: inv(0.25, 8, 2),   fmt: v => fmtS(clockMap(v)),  onChange: v => setParam('clock', clockMap(v)) });
+makeKnob($('k-length'), { name: 'LENGTH', def: inv(0.03, 1, 0.2), fmt: v => fmtS(lengthMap(v)), onChange: v => setParam('length', lengthMap(v)) });
+makeKnob($('k-modify'), { name: 'MODIFY', def: 0.5, fmt: v => `slices ${Math.round(v * 100)}%`, onChange: v => setParam('modify', v) });
+makeKnob($('k-mix'),    { name: 'MIX',    def: 0.6, fmt: v => `${Math.round(v * 100)}% wet`,   onChange: v => setParam('mix', v) });
+
+// ---------- per-slice controls: 8 columns x (ATK, LEN, PITCH, GAP) ----------
+const sliceParams = Array.from({ length: 8 }, () => ({ atk: 0.005, len: 1, pitch: 0, gap: 0 }));
+const atkMap = expMap(0.005, 0.5), lenMult = expMap(0.25, 4);
+const pitchMap = (v) => Math.round(-12 + 24 * v), gapMap = (v) => v * v;   // gap 0..1 s
+function setSliceParam(i, key, value) {
+  sliceParams[i][key] = value;
+  if (node) node.port.postMessage({ type: 'slice', index: i, key, value });
+}
+const sliceKnobs = [], sliceCols = [];
+for (let i = 0; i < 8; i++) {
+  const col = document.createElement('div');
+  col.className = 'col'; col.innerHTML = `<h3>${i + 1}</h3>`;
+  $('slices').appendChild(col); sliceCols.push(col);
+  const defs = [
+    ['ATK',   'atk',   0,   v => fmtS(atkMap(v)),                atkMap],
+    ['LEN',   'len',   0.5, v => `×${lenMult(v).toFixed(2)}`,     lenMult],
+    ['PITCH', 'pitch', 0.5, v => { const st = pitchMap(v); return `${st > 0 ? '+' : ''}${st} st`; }, pitchMap],
+    ['GAP',   'gap',   0,   v => fmtS(gapMap(v)),                gapMap],
+  ];
+  for (const [name, key, def, fmt, map] of defs) {
+    const el = document.createElement('div'); el.className = 'knob small'; col.appendChild(el);
+    sliceKnobs.push(makeKnob(el, { name, def, fmt, onChange: v => setSliceParam(i, key, map(v)) }));
+  }
+}
+$('slice-reset').addEventListener('click', () => sliceKnobs.forEach(k => k.reset()));
+
+// ---------- demo source: muted Karplus-Strong plucks ----------
+function makeDemo(ctx) {
+  const sr = ctx.sampleRate, dur = 4, buf = ctx.createBuffer(1, dur * sr, sr), d = buf.getChannelData(0);
+  const notes = [[0, 196], [0.5, 294], [0.75, 247], [1.25, 392], [2.0, 147], [2.5, 330], [3.0, 220], [3.5, 440]];
+  for (const [t, f] of notes) {
+    const N = Math.round(sr / f), dl = new Float32Array(N);
+    for (let i = 0; i < N; i++) dl[i] = Math.random() * 2 - 1;
+    const start = Math.floor(t * sr), len = Math.floor(0.3 * sr), fade = 0.03 * sr;
+    let idx = 0;
+    for (let i = 0; i < len && start + i < d.length; i++) {
+      const j = (idx + 1) % N, o = dl[idx];
+      dl[idx] = 0.5 * (dl[idx] + dl[j]) * 0.996; idx = j;
+      d[start + i] += o * 0.5 * (i > len - fade ? (len - i) / fade : 1);
+    }
+  }
+  return buf;
+}
+
+// ---------- sources ----------
+async function refreshDevices() {
+  const sel = $('source'), keep = sel.value;
+  const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
+  [...sel.querySelectorAll('option[data-dev]')].forEach(o => o.remove());
+  for (const d of devs) {
+    if (!d.deviceId || d.deviceId === 'default') continue;
+    const o = document.createElement('option');
+    o.value = 'dev:' + d.deviceId; o.dataset.dev = '1';
+    o.textContent = 'Audio input: ' + (d.label || 'device');
+    sel.appendChild(o);
+  }
+  sel.value = keep;
+}
+function stopSource() {
+  if (srcNode) { try { srcNode.stop && srcNode.stop(); } catch {} srcNode.disconnect(); srcNode = null; }
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+}
+function playBuffer(buffer) {
+  const s = ac.createBufferSource(); s.buffer = buffer; s.loop = true;
+  s.connect(node); s.start(); srcNode = s;
+}
+async function setSource(kind) {
+  stopSource();
+  try {
+    if (kind === 'demo') { playBuffer(makeDemo(ac)); status('Demo pattern playing into the looper. Press CAPTURE.'); }
+    else if (kind === 'file') { $('file').click(); }
+    else if (kind === 'display') { await captureDisplayAudio(); }
+    else if (kind.startsWith('dev:')) {
+      const id = kind.slice(4);
+      stream = await navigator.mediaDevices.getUserMedia({ audio: {
+        deviceId: id ? { exact: id } : undefined,
+        echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      srcNode = ac.createMediaStreamSource(stream); srcNode.connect(node);
+      await refreshDevices();
+      status('Live input connected. Use headphones; turn MIX to 100% if you monitor dry elsewhere.');
+    }
+  } catch (err) { status('Could not open source: ' + err.message); }
+}
+// PC / tab audio via the screen-share picker. A shared browser tab is muted locally
+// (suppressLocalAudioPlayback), so you only hear it through the looper. "Entire screen"
+// + "Share system audio" captures everything the PC plays, but the original keeps
+// playing from the speakers too.
+async function captureDisplayAudio() {
+  if (!navigator.mediaDevices.getDisplayMedia) { status('This browser cannot capture PC audio. Use Chrome or Edge.'); return; }
+  status('Pick a tab (tick “Share tab audio”) or Entire screen (tick “Share system audio”).');
+  const s = await navigator.mediaDevices.getDisplayMedia({
+    video: true,                                   // required by the picker; dropped right after
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+             suppressLocalAudioPlayback: true, restrictOwnAudio: true },
+    systemAudio: 'include', selfBrowserSurface: 'exclude', surfaceSwitching: 'include',
+  });
+  const audio = s.getAudioTracks();
+  s.getVideoTracks().forEach(t => t.stop());
+  if (!audio.length) {
+    s.getTracks().forEach(t => t.stop());
+    status('No audio was shared. Choose again and tick “Share tab audio” / “Share system audio”.');
+    return;
+  }
+  stream = s;
+  srcNode = ac.createMediaStreamSource(new MediaStream(audio));
+  srcNode.connect(node);
+  audio[0].addEventListener('ended', () => {
+    if (stream === s) { stopSource(); status('Audio sharing stopped. Pick a source again to continue.'); }
+  });
+  const label = audio[0].label || 'shared audio';
+  status(`Capturing ${label}. Tab audio is heard only through the looper; with system audio the original also plays, so set MIX to 100% wet.`);
+}
+
+$('source').addEventListener('change', (e) => setSource(e.target.value));
+$('file').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try { stopSource(); playBuffer(await ac.decodeAudioData(await f.arrayBuffer())); status(`Looping file “${f.name}”. Press CAPTURE.`); }
+  catch (err) { status('Could not decode file: ' + err.message); }
+  e.target.value = '';
+});
+
+// ---------- start ----------
+$('start').addEventListener('click', async () => {
+  if (ac) return;
+  if (!window.isSecureContext || !window.AudioWorkletNode) {
+    status('This page needs a secure context for AudioWorklet: open it from http://localhost or as a local file in Chrome/Edge.');
+    return;
+  }
+  ac = new AudioContext({ latencyHint: 'interactive' });
+  const url = URL.createObjectURL(new Blob([$('worklet-src').textContent], { type: 'application/javascript' }));
+  await ac.audioWorklet.addModule(url);
+  node = new AudioWorkletNode(ac, 'burst', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+  node.connect(ac.destination);
+  node.port.onmessage = (e) => {
+    const m = e.data;
+    if (m.type === 'tick') tick = m;
+    else if (m.type === 'wave') wave = m.loopLen ? m : null;
+  };
+  for (const [k, v] of Object.entries(params)) node.port.postMessage({ type: 'param', key: k, value: v });
+  sliceParams.forEach((sp, i) => {
+    for (const [key, value] of Object.entries(sp)) node.port.postMessage({ type: 'slice', index: i, key, value });
+  });
+  setRunning(true);
+  await setSource($('source').value);
+  if (!drawing) { drawing = true; requestAnimationFrame(draw); }
+});
+
+const engineControls = ['source', 'kill', 'capture', 'dub', 'scramble', 'reset', 'clear'];
+let drawing = false;
+function setRunning(on) {
+  $('start').disabled = on; $('start').textContent = on ? 'Audio on' : 'Start audio';
+  engineControls.forEach(id => $(id).disabled = !on);
+}
+
+// ---------- kill switch: silence everything, release the input, tear down the engine ----------
+async function kill() {
+  if (!ac) return;
+  const ctx = ac;
+  ac = null;
+  stopSource();
+  if (node) { node.port.onmessage = null; node.disconnect(); node = null; }
+  wave = null; tick = { playing: false, dubbing: false, order: [], step: 0 };
+  setRunning(false);
+  status('Killed: all audio stopped and input released. Press “Start audio” to start again.');
+  await ctx.close();
+}
+$('kill').addEventListener('click', kill);
+
+// ---------- footswitches ----------
+const send = (m) => node && node.port.postMessage(m);
+const flash = (id) => { $(id).classList.add('flash'); setTimeout(() => $(id).classList.remove('flash'), 140); };
+const actions = {
+  capture:  () => { send({ type: 'capture' }); flash('capture'); },
+  dub:      () => send({ type: 'dub', on: !tick.dubbing }),
+  scramble: () => { send({ type: 'scramble' }); flash('scramble'); },
+  reset:    () => { send({ type: 'reset' }); flash('reset'); },
+  clear:    () => send({ type: 'clear' }),
+  half:     () => { setParam('half', !params.half); $('half').classList.toggle('on', params.half); },
+};
+for (const id of Object.keys(actions)) $(id).addEventListener('click', actions[id]);
+const keys = { ' ': 'capture', d: 'dub', s: 'scramble', r: 'reset', x: 'clear', escape: 'clear', h: 'half' };
+document.addEventListener('keydown', (e) => {
+  if (e.key.toLowerCase() === 'k' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); kill(); return; }
+  if (e.repeat || !node || e.target.tagName === 'SELECT' || e.ctrlKey || e.metaKey || e.altKey) return;
+  const a = keys[e.key.toLowerCase()]; if (!a) return;
+  e.preventDefault(); actions[a]();
+});
+
+function status(t) { $('status').textContent = t; }
+
+// ---------- drawing ----------
+const cv = $('wave'), g = cv.getContext('2d');
+let lastLeds = '';
+function draw() {
+  requestAnimationFrame(draw);
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth * dpr, H = cv.clientHeight * dpr;
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  g.clearRect(0, 0, W, H);
+
+  $('meter').style.width = Math.min(100, Math.max(0, (20 * Math.log10(tick.inLevel || 1e-6) + 60) / 60 * 100)) + '%';
+  $('dub').classList.toggle('on', !!tick.dubbing);
+  const nSlices = wave ? wave.starts.length : 0;
+  sliceCols.forEach((c, i) => {
+    c.classList.toggle('cur', !!(wave && tick.playing && !tick.gap && i === tick.slice));
+    c.classList.toggle('unused', i >= nSlices);
+  });
+
+  if (!wave) {
+    g.fillStyle = '#8d8a84'; g.font = `${13 * dpr}px system-ui`; g.textAlign = 'center';
+    g.fillText(ac ? 'Listening… press CAPTURE to grab the last CLOCK seconds' : 'Audio off', W / 2, H / 2);
+    if (lastLeds) { $('leds').innerHTML = ''; lastLeds = ''; }
+    return;
+  }
+  const L = wave.loopLen, X = (s) => s / L * W, mid = H / 2;
+
+  // region the current step is reading
+  if (tick.playing && wave.starts[tick.slice] !== undefined) {
+    g.fillStyle = 'rgba(95,212,196,0.16)';
+    const s = wave.starts[tick.slice], e = s + Math.round(tick.stepLen * (tick.rate || 1));
+    g.fillRect(X(s), 0, X(Math.min(e, L)) - X(s), H);
+    if (e > L) g.fillRect(0, 0, X(e - L), H);
+  }
+  // waveform
+  let peak = 1e-3;
+  for (let i = 0; i < wave.max.length; i++) peak = Math.max(peak, wave.max[i], -wave.min[i]);
+  const k = (mid * 0.9) / peak, bw = W / wave.max.length;
+  g.fillStyle = '#ff7a3d';
+  for (let i = 0; i < wave.max.length; i++) {
+    const y1 = mid - wave.max[i] * k, y2 = mid - wave.min[i] * k;
+    g.fillRect(i * bw, y1, Math.max(1, bw), Math.max(1, y2 - y1));
+  }
+  // slice markers
+  g.font = `${11 * dpr}px system-ui`; g.textAlign = 'left';
+  wave.starts.forEach((s, i) => {
+    g.fillStyle = i === tick.slice ? '#5fd4c4' : '#e9e6df';
+    g.fillRect(X(s), 0, dpr, H);
+    g.fillText(String(i + 1), X(s) + 3 * dpr, 13 * dpr);
+  });
+  // playhead
+  if (tick.playing) { g.fillStyle = '#ffffff'; g.fillRect(X(tick.head), 0, 2 * dpr, H); }
+
+  // sequence LEDs: slice number at each step, current step lit
+  const leds = (tick.order || []).map((s, i) => `${s}:${i === tick.step ? 1 : 0}`).join(',');
+  if (leds !== lastLeds) {
+    lastLeds = leds;
+    $('leds').innerHTML = (tick.order || []).map((s, i) =>
+      `<div class="led${i === tick.step ? ' cur' : ''}">${s + 1}</div>`).join('');
+  }
+  if (tick.playing) status(`Loop ${fmtS(L / wave.sr)} · ${wave.starts.length} steps${wave.grid ? ' (no clear onsets → even grid)' : ''}` +
+                           `${tick.dubbing ? ' · overdubbing into the loop' : ''}`);
+}
+</script>
+</body>
+</html>
